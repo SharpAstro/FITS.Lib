@@ -1,3 +1,14 @@
+# SharpAstro.FITS
+
+Reading and writing FITS files from .NET, including tile-compressed (`.fz`) images.
+
+```bash
+dotnet add package SharpAstro.FITS
+```
+
+Up to 6.4 the package was `FITS.Lib`, now deprecated in favour of this id. The assembly (`CSharpFITS`) and the
+`nom.tam.fits` and `nom.tam.util` namespaces kept their names.
+
 Fork of the CSharpFITS package from http://voi.iucaa.in/voi/CSharpFITS.html
 
 This fork basically adds a big performance boost for the common use case of writing a large, probably multi-dimensional, array of int or short values.
