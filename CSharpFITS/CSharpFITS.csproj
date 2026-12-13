@@ -21,7 +21,10 @@
     <PackageProjectUrl>https://github.com/SharpAstro/FITS.Lib</PackageProjectUrl>
     <Description>Supports reading and writing FITS files</Description>
     <Authors>Virtual Observatory - India</Authors>
-    <PackageId>FITS.Lib</PackageId>
+    <!-- The package id carries the org prefix (SharpAstro/.github#20). Up to 6.4 it was
+         published as FITS.Lib, deprecated on nuget.org in favour of this id; the move is why
+         7.0 is a major release. The assembly, the csproj and the namespace keep their names. -->
+    <PackageId>SharpAstro.FITS</PackageId>
     <RootNamespace>nom.tam</RootNamespace>
     <Deterministic>true</Deterministic>
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
