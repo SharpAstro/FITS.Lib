@@ -5,6 +5,14 @@ Newest first. The version is set in one place, `VersionMajorMinor` in
 
 Releases before 5.0 predate this file; `git log` is their record.
 
+## 7.0
+
+**The package is now `SharpAstro.FITS`** (SharpAstro/.github#20). Up to 6.4 it was published as
+`FITS.Lib`, which is deprecated on nuget.org in favour of the new id. Nothing else changed: the
+assembly and the `nom.tam` namespaces are the same, so moving is a change of package reference
+only. It is a major release because a graph holding `FITS.Lib` beside a package that depends on
+`SharpAstro.FITS` would restore the same assembly twice.
+
 ## 6.4
 
 **Read one tile of a tile-compressed (`.fz`) image without decoding the whole image.** Additive,
