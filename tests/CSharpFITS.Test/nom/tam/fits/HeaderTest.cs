@@ -494,13 +494,15 @@ namespace nom.tam.fits
         public void TheDataOfAnImageOverTwoGigabytesIsCountedWhole()
         {
             var written = new MemoryStream();
-            new FitsWriter(written).WriteHeader(FitsWriter.ImageHeader(-32, 40_000, 30_000));
+            var writer = new FitsWriter(written);
+            writer.WriteHeader(FitsWriter.ImageHeader(-32, 40_000, 30_000));
             written.Position = 0;
 
             var header = Header.ReadHeader(new BufferedDataStream(written));
 
             // 4.8 GB, filled up to a whole block of 2,880 bytes.
             Assert.That(header.DataSize, Is.EqualTo(4_800_000_960L));
+            Assert.That(writer.DataBytesExpected, Is.EqualTo(4_800_000_000L), "the writer expects the whole size, not an int's wrap");
         }
 
         /// <summary>The header after 4.8 GB of data is found, by a header-only read and by a skip of the whole part before it.</summary>
