@@ -1114,7 +1114,7 @@ namespace nom.tam.fits
 
         /// <summary>Calculate the unpadded size of the data segment from the header information.</summary>
         /// <returns> the unpadded data segment size.</returns>
-        internal virtual int TrueDataSize()
+        internal virtual long TrueDataSize()
         {
             if (!ValidHeader)
             {
@@ -1154,7 +1154,8 @@ namespace nom.tam.fits
                 startAxis = 1;
             }
 
-            int size = 1;
+            // A long: an image of 2 GB or more has more bytes than an int counts.
+            long size = 1;
             for (int i = startAxis; i < naxis; i += 1)
             {
                 size *= axes[i];

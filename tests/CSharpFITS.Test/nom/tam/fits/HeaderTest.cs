@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.IO;
+using System.IO.Compression;
 using NUnit.Framework;
 using nom.tam.util;
 
@@ -416,6 +417,54 @@ namespace nom.tam.fits
             Assert.That(stream.Seek(2880), Is.EqualTo(2880));
             Assert.That(stream.Seek(2880), Is.EqualTo(120), "only 120 bytes were left");
             Assert.That(stream.Seek(2880), Is.EqualTo(0));
+        }
+
+        /// <summary>
+        /// A gzipped file is read forward only, and a header-only read gets past its pixels to the next header all the same. It asked the
+        /// stream for its position, which a GZipStream refuses, so no header of a .fits.gz could be read without its pixels (#15).
+        /// </summary>
+        [Test]
+        public void TheHeadersOfAGzippedFileAreReadWithoutItsPixels()
+        {
+            var image = new short[30][];
+            for (int y = 0; y < image.Length; y++)
+            {
+                image[y] = new short[70];
+            }
+            var written = new MemoryStream();
+            var file = new Fits();
+            file.AddHDU(Fits.MakeHDU(image));
+            file.AddHDU(Fits.MakeHDU(new float[][] { new float[5], new float[5] }));
+            file.Write(new BufferedDataStream(written));
+            var gzipped = new MemoryStream();
+            using (var gzip = new GZipStream(gzipped, CompressionLevel.Fastest, leaveOpen: true))
+            {
+                gzip.Write(written.ToArray(), 0, (int)written.Length);
+            }
+            Fits Open() => new Fits(new MemoryStream(gzipped.ToArray(), false), compressed: true);
+
+            var fits = Open();
+            Assert.That(fits.ReadHDUHeaderOnly()?.Axes, Is.EqualTo(new[] { 30, 70 }));
+            Assert.That(fits.ReadHDUHeaderOnly()?.Axes, Is.EqualTo(new[] { 2, 5 }));
+            Assert.That(fits.ReadHDUHeaderOnly(), Is.Null, "the end of the file");
+
+            fits = Open();
+            fits.SkipHDU();
+            Assert.That(fits.ReadHDUHeaderOnly()?.Axes, Is.EqualTo(new[] { 2, 5 }), "a part skipped whole");
+        }
+
+        /// <summary>An image of 2 GB or more has more bytes than an int counts: its size came out wrong, or negative, and a skip with it.</summary>
+        [Test]
+        public void TheDataOfAnImageOverTwoGigabytesIsCountedWhole()
+        {
+            var written = new MemoryStream();
+            new FitsWriter(written).WriteHeader(FitsWriter.ImageHeader(-32, 40_000, 30_000));
+            written.Position = 0;
+
+            var header = Header.ReadHeader(new BufferedDataStream(written));
+
+            // 4.8 GB, filled up to a whole block of 2,880 bytes.
+            Assert.That(header.DataSize, Is.EqualTo(4_800_000_960L));
         }
 
         /// <summary>

@@ -5,6 +5,15 @@ Newest first. The version is set in one place, `VersionMajorMinor` in
 
 Releases before 5.0 predate this file; `git log` is their record.
 
+## 7.1
+
+**The headers of a gzipped file can be read without its pixels** (#15). `Fits.ReadHDUHeaderOnly` threw
+`NotSupportedException` on a `.fits.gz`: it asked the stream for its position before it skipped the data, and a
+`GZipStream` has none. It reads past the data now, as every other skip on such a stream does.
+
+**An image of 2 GB or more is measured whole.** `Header.DataSize` was counted in an `int`, so a larger image's size came out
+wrong and a skip over it landed in the middle of its pixels. `FitsUtil.AddPadding(long)` is new beside the `int` one.
+
 ## 7.0
 
 **The package is now `SharpAstro.FITS`** (SharpAstro/.github#20). Up to 6.4 it was published as
