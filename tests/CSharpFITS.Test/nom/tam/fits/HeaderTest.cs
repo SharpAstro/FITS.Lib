@@ -274,6 +274,42 @@ namespace nom.tam.fits
             }
         }
 
+        /// <summary>A file of any size that holds only its two ends: what is between them reads as zeros and takes no memory.</summary>
+        private sealed class HoledStream : Stream
+        {
+            private readonly byte[] _start;
+            private readonly byte[] _end;
+            private readonly long _endAt;
+
+            public HoledStream(byte[] start, long hole, byte[] end)
+            {
+                (_start, _end, _endAt) = (start, end, start.Length + hole);
+            }
+
+            public override bool CanRead => true;
+            public override bool CanSeek => true;
+            public override bool CanWrite => false;
+            public override long Length => _endAt + _end.Length;
+            public override long Position { get; set; }
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                int read = (int)Math.Max(0, Math.Min(count, Length - Position));
+                for (int i = 0; i < read; i++, Position++)
+                {
+                    buffer[offset + i] = Position < _start.Length ? _start[Position] : Position >= _endAt ? _end[Position - _endAt] : (byte)0;
+                }
+                return read;
+            }
+
+            public override long Seek(long offset, SeekOrigin origin)
+                => Position = offset + (origin == SeekOrigin.Begin ? 0 : origin == SeekOrigin.Current ? Position : Length);
+
+            public override void Flush() { }
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+
         /// <summary>Bytes that can only be read forward, and that refuse to be read at their end again and again.</summary>
         private sealed class NoSeek : Stream
         {
@@ -465,6 +501,30 @@ namespace nom.tam.fits
 
             // 4.8 GB, filled up to a whole block of 2,880 bytes.
             Assert.That(header.DataSize, Is.EqualTo(4_800_000_960L));
+        }
+
+        /// <summary>The header after 4.8 GB of data is found, by a header-only read and by a skip of the whole part before it.</summary>
+        [Test]
+        public void TheHeaderAfterAnImageOverTwoGigabytesIsFound()
+        {
+            var first = new MemoryStream();
+            new FitsWriter(first).WriteHeader(FitsWriter.ImageHeader(-32, 40_000, 30_000));
+            // The second part as a file of two small ones holds it: after one block of header and one of data.
+            var written = new MemoryStream();
+            var file = new Fits();
+            file.AddHDU(Fits.MakeHDU(new short[][] { new short[3] }));
+            file.AddHDU(Fits.MakeHDU(new float[][] { new float[5], new float[5] }));
+            file.Write(new BufferedDataStream(written));
+            var second = written.ToArray()[(2 * 2880)..];
+            Fits Open() => new Fits(new HoledStream(first.ToArray(), 4_800_000_960L, second), compressed: false);
+
+            var fits = Open();
+            Assert.That(fits.ReadHDUHeaderOnly()?.Axes, Is.EqualTo(new[] { 30_000, 40_000 }));
+            Assert.That(fits.ReadHDUHeaderOnly()?.Axes, Is.EqualTo(new[] { 2, 5 }));
+
+            fits = Open();
+            fits.SkipHDU();
+            Assert.That(fits.ReadHDUHeaderOnly()?.Axes, Is.EqualTo(new[] { 2, 5 }), "a part skipped whole");
         }
 
         /// <summary>

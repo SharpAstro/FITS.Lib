@@ -11,8 +11,10 @@ Releases before 5.0 predate this file; `git log` is their record.
 `NotSupportedException` on a `.fits.gz`: it asked the stream for its position before it skipped the data, and a
 `GZipStream` has none. It reads past the data now, as every other skip on such a stream does.
 
-**An image of 2 GB or more is measured whole.** `Header.DataSize` was counted in an `int`, so a larger image's size came out
-wrong and a skip over it landed in the middle of its pixels. `FitsUtil.AddPadding(long)` is new beside the `int` one.
+**The data of 2 GB or more is measured whole by its header.** `Header.DataSize` was counted in an `int`, so a larger image's size
+came out wrong: a skip over it landed in the middle of its pixels, and `FitsWriter` reserved and expected the wrong number of
+bytes for it. `FitsUtil.AddPadding(long)` is new beside the `int` one. Reading such an image is not part of this:
+`Fits.ReadHDU` still counts its pixels in an `int` (#17).
 
 ## 7.0
 
