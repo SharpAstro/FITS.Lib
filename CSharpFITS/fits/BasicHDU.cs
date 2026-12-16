@@ -417,12 +417,8 @@
         /// <exception cref="IOException"> IOException if the Data object could not be skipped.</exception>
         public static void SkipData(ArrayDataIO stream, Header hdr)
         {
-            //System.IO.BinaryReader temp_BinaryReader;
-            var temp_Int64 =
-                //temp_BinaryReader = stream;
-                stream.Position; //temp_BinaryReader.BaseStream.Position;
-            temp_Int64 = stream.Seek((int)hdr.DataSize) - temp_Int64; //temp_BinaryReader.BaseStream.Seek((int) hdr.DataSize, System.IO.SeekOrigin.Current) - temp_Int64;
-            int generatedAux = (int)temp_Int64;
+            // Seek reads past the block on a stream that cannot seek, a gzipped file's; its Position throws there, so it is not asked.
+            stream.Seek(hdr.DataSize);
         }
 
         /// <summary>Skip the Data object for this HDU.</summary>

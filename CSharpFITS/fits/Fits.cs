@@ -627,9 +627,7 @@ namespace nom.tam.fits
                     atEOF = true;
                     return;
                 }
-                int dataSize = (int)hdr.DataSize;
-                // dataStr.Skip(dataSize);
-                dataStr.Seek(dataSize);
+                BasicHDU.SkipData(dataStr, hdr);
             }
         }
 
