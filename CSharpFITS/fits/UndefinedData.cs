@@ -22,7 +22,7 @@ namespace nom.tam.fits
     {
         #region Properties
         /// <summary>Get the size in bytes of the data</summary>
-        internal override int TrueSize => (int)byteSize;
+        internal override long TrueSize => byteSize;
 
         /// <summary>Return the actual data.
         /// Note that this may return a null when
@@ -131,7 +131,7 @@ namespace nom.tam.fits
                     var temp_Int64 =
                         //temp_BinaryReader = i;
                         i.Position; //temp_BinaryReader.BaseStream.Position;
-                    temp_Int64 = i.Seek((int)byteSize) - temp_Int64;  //temp_BinaryReader.BaseStream.Seek((int) byteSize, SeekOrigin.Current) - temp_Int64;
+                    temp_Int64 = i.Seek(byteSize) - temp_Int64;  //temp_BinaryReader.BaseStream.Seek((int) byteSize, SeekOrigin.Current) - temp_Int64;
                     int generatedAux = (int)temp_Int64;
                 }
                 catch (IOException e)

@@ -13,8 +13,15 @@ Releases before 5.0 predate this file; `git log` is their record.
 
 **The data of 2 GB or more is measured whole by its header.** `Header.DataSize` was counted in an `int`, so a larger image's size
 came out wrong: a skip over it landed in the middle of its pixels, and `FitsWriter` reserved and expected the wrong number of
-bytes for it. `FitsUtil.AddPadding(long)` is new beside the `int` one. Reading such an image is not part of this:
-`Fits.ReadHDU` still counts its pixels in an `int` (#17).
+bytes for it. `FitsUtil.AddPadding(long)` is new beside the `int` one.
+
+**An image of 2 GB or more is read whole, and the part after it is found** (#17). `Fits.ReadHDU` counted the pixels in an `int`
+too: the data's `Size` came out wrong and the skip over the pixels wrapped, so the next part was looked for inside the image.
+The pixels' size is a `long` for every kind of data now (the `protected internal` field `Data.dataSize` with it).
+
+**A little junk after the last part of a gzipped file is let pass**, as in a plain file. To tell up to 64 KB of junk from a
+broken file, `Fits.Read` asked the stream how much was left, which a gzipped stream cannot say, so it threw
+`NotSupportedException`. Such a stream is read on to its end now, at most 64 KB.
 
 ## 7.0
 

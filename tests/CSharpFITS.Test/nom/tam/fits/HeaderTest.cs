@@ -530,6 +530,71 @@ namespace nom.tam.fits
         }
 
         /// <summary>
+        /// An image of 2 GB or more read whole: its data counts all its bytes, and the read goes on past them to the part after it.
+        /// The pixels' own count was an int, so the skip over them wrapped and the next part was looked for inside the image (#17).
+        /// </summary>
+        [Test]
+        public void TheImageOverTwoGigabytesIsReadAndThePartAfterItIsFound()
+        {
+            var fits = new Fits(new HoledStream(HeaderOfABigImage(), 4_800_000_960L, TheSmallPartAfterIt()), compressed: false);
+
+            var big = fits.ReadHDU();
+            Assert.That(big?.Axes, Is.EqualTo(new[] { 30_000, 40_000 }));
+            Assert.That(big?.Data.Size, Is.EqualTo(4_800_000_960L), "the data's size, filled up to a whole block");
+            Assert.That(fits.ReadHDU()?.Axes, Is.EqualTo(new[] { 2, 5 }), "the part after it");
+        }
+
+        private static byte[] HeaderOfABigImage()
+        {
+            var first = new MemoryStream();
+            new FitsWriter(first).WriteHeader(FitsWriter.ImageHeader(-32, 40_000, 30_000));
+            return first.ToArray();
+        }
+
+        /// <summary>A file of two small parts, less its first block of header and its first of data: the 2 x 5 part alone.</summary>
+        private static byte[] TheSmallPartAfterIt()
+        {
+            var written = new MemoryStream();
+            var file = new Fits();
+            file.AddHDU(Fits.MakeHDU(new short[][] { new short[3] }));
+            file.AddHDU(Fits.MakeHDU(new float[][] { new float[5], new float[5] }));
+            file.Write(new BufferedDataStream(written));
+            return written.ToArray()[(2 * 2880)..];
+        }
+
+        /// <summary>
+        /// A little junk after the last HDU is let pass, as some writers leave it, in a gzipped file as in a plain one. The
+        /// tolerance asked the stream how much was left, which a gzipped stream cannot say, so the read threw
+        /// <see cref="NotSupportedException"/> there instead (#17).
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void JunkAfterTheLastHduIsLetPassInAGzippedFileAsInAPlainOne(bool gzipped)
+        {
+            byte[] whole = Cards(240, withEnd: true);
+            byte[] file = new byte[whole.Length + 100];
+            whole.CopyTo(file, 0);
+            for (int i = whole.Length; i < file.Length; i++)
+            {
+                file[i] = (byte)'x';
+            }
+            var bytes = new MemoryStream();
+            if (gzipped)
+            {
+                using var zip = new System.IO.Compression.GZipStream(bytes, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true);
+                zip.Write(file, 0, file.Length);
+            }
+            else
+            {
+                bytes.Write(file, 0, file.Length);
+            }
+
+            var fits = new Fits(new MemoryStream(bytes.ToArray(), false), compressed: gzipped);
+            fits.Read();
+            Assert.That(fits.NumberOfHDUs, Is.EqualTo(1));
+        }
+
+        /// <summary>
         /// What <see cref="Fits.Read"/> does with a file whose LAST header is cut: it throws, as the Java original
         /// does and as a cut data block does, and does not pass it off as junk after the last HDU (that tolerance is
         /// for bytes that are no header at all). The HDUs before the cut have been read and stay reachable.

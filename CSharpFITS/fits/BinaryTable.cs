@@ -33,14 +33,14 @@ namespace nom.tam.fits
         public int NCols => nCol;
 
         /// <summary>Get the size of the data in the HDU sans padding.</summary>
-        internal override int TrueSize
+        internal override long TrueSize
         {
             get
             {
-                int len = nRow * rowLen;
+                long len = (long)nRow * rowLen;
                 if (heap.Size > 0)
                 {
-                    len += (int)(heap.Size + heapOffset);
+                    len += heap.Size + heapOffset;
                 }
                 return len;
             }

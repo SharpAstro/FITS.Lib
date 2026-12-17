@@ -41,7 +41,8 @@ namespace nom.tam.fits
         /// <summary>Get the file offset</summary>
         public virtual long FileOffset => fileOffset;
 
-        internal abstract int TrueSize { get; }
+        /// <summary>The data's bytes, without the padding to a whole block: a long, as an image can hold 2 GB and more (#17).</summary>
+        internal abstract long TrueSize { get; }
         /// <summary>Get the size of the data element in bytes</summary>
         public virtual long Size => FitsUtil.AddPadding(TrueSize);
 
@@ -73,7 +74,7 @@ namespace nom.tam.fits
         /// <summary>The starting location of the data when last read</summary>
         protected internal long fileOffset = -1;
         /// <summary>The size of the data when last read</summary>
-        protected internal int dataSize;
+        protected internal long dataSize;
         /// <summary>The inputstream used.</summary>
         protected internal nom.tam.util.RandomAccess input;
         #endregion
