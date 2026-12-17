@@ -268,6 +268,26 @@ namespace nom.tam.fits
             AssertBandsAndPieces(Fill<double>((y, x) => (y * 1e-7) - (x * 3.25)), -64, bandBytes, pieceBytes);
         }
 
+        /// <summary>
+        /// A byte span of 1.5 GiB is written in place whole: with the default 1 GiB piece the second piece ends past
+        /// int.MaxValue, where an int index (start += samplesPerPiece) wrapped and threw ArgumentOutOfRangeException after two
+        /// pieces. The array is never zeroed and never swapped (bytes have no byte order) and Stream.Null reads nothing, so the
+        /// pages are never touched: it costs commit charge, not memory, and runs in milliseconds.
+        /// </summary>
+        [Test]
+        public void AByteSpanOfOneAndAHalfGiBIsWrittenInPlaceWhole()
+        {
+            const int Columns = 49_152, Rows = 32_768;
+            var samples = GC.AllocateUninitializedArray<byte>(1_610_612_736);
+            using var writer = new FitsWriter(Stream.Null);
+            writer.WriteHeader(FitsWriter.ImageHeader(8, Columns, Rows));
+
+            writer.WriteInPlace<byte>(samples);
+            writer.Finish();
+
+            Assert.That(writer.DataBytesWritten, Is.EqualTo((long)Columns * Rows));
+        }
+
         private static void AssertBandsAndPieces<T>(T[,] image, int bitpix, int bandBytes, int pieceBytes) where T : unmanaged
         {
             var expected = WriteNewPath(FitsWriter.ImageHeader(bitpix, Width, Height), w => w.Write<T>(Flat(image)));
