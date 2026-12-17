@@ -130,26 +130,33 @@ namespace nom.tam.util
             // return !(!o.GetType().IsArray && ((Array)o).Rank > 1);
         }
 
-        /// <summary>Compute the size of an object.  Note that this only handles
+        /// <summary>Compute the size of an object in bytes.  Note that this only handles
         /// arrays or scalars of the primitive objects and Strings.  It
         /// returns 0 for any object array element it does not understand.</summary>
         /// <param name="o">The object whose size is desired.</param>
-        public static int ComputeSize(Object o)
+        /// <exception cref="OverflowException">The size is more than an int holds (2 GB or more): use <see cref="ComputeLSize"/>.</exception>
+        public static int ComputeSize(Object o) => checked((int)ComputeLSize(o));
+
+        /// <summary>Like <see cref="ComputeSize"/>, but counts in a long, so an array of 2 GB or more (or a cube whose
+        /// channels together pass 2 GB) is measured right, and a rectangular array of more than int.MaxValue elements does
+        /// not throw.</summary>
+        /// <param name="o">The object whose size is desired.</param>
+        internal static long ComputeLSize(Object o)
         {
-            int result = 0;
+            long result = 0;
 
             if (o != null)
             {
                 Type t = o.GetType();
                 if (t.IsArray)
                 {
-                    int size = 0;
+                    long size = 0;
                     var array = (Array)o;
 
                     // Rectangular multi-dimensional array: total elements * element size
                     if (array.Rank > 1 && t.HasElementType && t.GetElementType().IsPrimitive)
                     {
-                        size = array.Length * (int)sizes[t.GetElementType()];
+                        size = array.LongLength * (int)sizes[t.GetElementType()];
                     }
                     else if (t.HasElementType && t.GetElementType().IsPrimitive)
                     {
@@ -158,14 +165,14 @@ namespace nom.tam.util
                             IEnumerator i = array.GetEnumerator();
                             i.MoveNext();
 
-                            size += array.Length * ComputeSize(i.Current);
+                            size += array.LongLength * ComputeLSize(i.Current);
                         }
                     }
                     else
                     {
                         for (IEnumerator i = array.GetEnumerator(); i.MoveNext();)
                         {
-                            size += ComputeSize(i.Current);
+                            size += ComputeLSize(i.Current);
                         }
                     }
 
@@ -173,8 +180,7 @@ namespace nom.tam.util
                 }
                 else if (t == typeof(String))
                 {
-                    //return ((String)o).Length * (int)sizes[typeof(char)];
-                    result = ((String)o).Length * (int)sizes[typeof(char)];
+                    result = (long)((String)o).Length * (int)sizes[typeof(char)];
                 }
                 else if (t == typeof(Troolean))
                 {
@@ -182,12 +188,10 @@ namespace nom.tam.util
                 }
                 else if (t.IsPrimitive)
                 {
-                    //return (int)sizes[t];
                     result = (int)sizes[t];
                 }
                 else
                 {
-                    //return 0;
                     result = 0;
                 }
             }

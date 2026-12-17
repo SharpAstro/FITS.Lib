@@ -281,7 +281,7 @@ namespace nom.tam.fits
 		public ImageData(Object x)
 		{
 			dataArray = x;
-			byteSize = ArrayFuncs.ComputeSize(x);
+			byteSize = ArrayFuncs.ComputeLSize(x);
 		}
 
 		/// <summary>Fill header with keywords that describe image data.</summary>
