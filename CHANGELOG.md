@@ -20,7 +20,12 @@ too: the data's `Size` came out wrong and the skip over the pixels wrapped, so t
 The pixels' size is a `long` for every kind of data now (the `protected internal` field `Data.dataSize` with it). So it is for the
 ASCII table's skip and padding, the random groups' size and an undefined extension's size (its bytes are no longer allocated
 before a seekable stream skips them). `ImageTiler` finds the pixels of such an image at a `long` offset (`GetOffsetLong`,
-and `FillFileData` takes a `long`), so a tile past 2 GB is fetched from the right place.
+and `FillFileData` takes a `long`), so a tile past 2 GB is fetched from the right place. `FillFileData` is
+`protected internal virtual`, so a class outside the library that overrides it with `int delta` no longer compiles or loads
+(as `Data.dataSize` above). What is still limited to 2 GB: reading the pixels into ONE array (`DataArray`) and `ImageData.Read` on a
+stream that cannot seek. `ReadHDU` on a seekable stream measures and skips such an image and `Tiler.GetTile` fetches its tiles;
+a whole-array read of more than 2 GB throws `IOException` now instead of reading a wrapped count of bytes. An undefined
+extension over 2 GB is skipped, not kept, on a stream that cannot seek.
 
 **A little junk after the last part of a gzipped file is let pass**, as in a plain file. To tell up to 64 KB of junk from a
 broken file, `Fits.Read` asked the stream how much was left, which a gzipped stream cannot say, so it threw

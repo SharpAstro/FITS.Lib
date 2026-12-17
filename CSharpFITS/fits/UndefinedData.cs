@@ -44,9 +44,13 @@ namespace nom.tam.fits
                             return null; // too big for one array
                         }
                         var bytes = new byte[byteSize];
-                        //FitsUtil.Reposition(input, fileOffset);
-                        input.Seek(fileOffset, SeekOrigin.Begin);
-                        input.Read(bytes);
+                        if (input != null)
+                        {
+                            //FitsUtil.Reposition(input, fileOffset);
+                            input.Seek(fileOffset, SeekOrigin.Begin);
+                            input.Read(bytes);
+                        }
+                        // else: made from a header and never read, so its bytes are zeros (as the constructor made them before)
                         data = bytes;
                     }
                     catch (Exception)
@@ -155,10 +159,14 @@ namespace nom.tam.fits
                 {
                     if (byteSize > MaxArrayLength)
                     {
-                        throw new FitsException($"Unknown data of {byteSize} bytes is too big to read from a stream that cannot seek");
+                        // Too big for one array: skip it (Seek on such a stream reads and discards), its bytes are not kept.
+                        i.Seek(byteSize);
                     }
-                    data ??= new byte[byteSize];
-                    i.Read(data);
+                    else
+                    {
+                        data ??= new byte[byteSize];
+                        i.Read(data);
+                    }
                 }
                 catch (IOException e)
                 {

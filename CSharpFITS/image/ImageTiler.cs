@@ -305,7 +305,7 @@ namespace nom.tam.image
 
         /// <summary>File a tile segment from a file.</summary>
         /// <param name="output">The output tile.</param>
-        /// <param name="delta">The offset from the beginning of the image in bytes (a long: an image of 2 GB or more has offsets past an int).<</param>
+        /// <param name="delta">The offset from the beginning of the image in bytes (a long: an image of 2 GB or more has offsets past an int).</param>
         /// <param name="outputOffset">The index into the output array.</param>
         /// <param name="segment">The number of elements to be read for this segment.</param>
         protected internal virtual void FillFileData(Array output, long delta, int outputOffset, int segment)
@@ -375,7 +375,7 @@ namespace nom.tam.image
         /// <summary>Get the offset of a given position, counted in a long: the offset in bytes of a large image's pixel does not fit an int.</summary>
         /// <param name="dims"> The dimensions of the array.</param>
         /// <param name="pos">  The index requested.</param>
-        public static long GetOffsetLong(int[] dims, int[] pos)
+        internal static long GetOffsetLong(int[] dims, int[] pos)
         {
             long offset = 0;
             for (int i = 0; i < dims.Length; i += 1)

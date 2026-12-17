@@ -248,6 +248,17 @@ namespace nom.tam.util
             return primitiveArrayCount;
         }
 
+        /// <summary>The bytes of a whole array, or an IOException when they do not fit an int (a read of them would count a wrapped number).</summary>
+        internal static int WholeArrayBytes(long length, int elementSize)
+        {
+            long bytes = length * elementSize;
+            if (bytes > int.MaxValue)
+            {
+                throw new IOException($"An array of {bytes} bytes cannot be read whole: more than 2 GB (use the tiler to read it in parts).");
+            }
+            return (int)bytes;
+        }
+
         /// <summary>
         /// Reads a rectangular (multi-dimensional) array.
         /// On .NET 10+: reads directly into the array's contiguous memory with SIMD endian swap (zero-copy).
@@ -256,7 +267,9 @@ namespace nom.tam.util
         private void ReadRectangularArray(Array array)
         {
             Type elementType = array.GetType().GetElementType();
-            int totalLength = array.Length;
+            // LongLength: Length throws OverflowException for an array of more than int.MaxValue elements.
+            long wholeLength = array.LongLength;
+            int totalLength = wholeLength > int.MaxValue ? throw new IOException($"An array of {wholeLength} elements cannot be read whole: more than 2 GB (use the tiler to read it in parts).") : (int)wholeLength;
 
 #if !NETSTANDARD2_0
             // Zero-copy path: get a Span over the rectangular array's contiguous memory
@@ -267,7 +280,7 @@ namespace nom.tam.util
                 int elementSize = elementType == typeof(byte) ? 1 :
                     (elementType == typeof(short) ? 2 :
                     (elementType == typeof(long) || elementType == typeof(double) ? 8 : 4));
-                int totalBytes = totalLength * elementSize;
+                int totalBytes = WholeArrayBytes(totalLength, elementSize);
 
                 Span<byte> bytes = MemoryMarshal.CreateSpan(
                     ref MemoryMarshal.GetArrayDataReference(array), totalBytes);
@@ -841,7 +854,9 @@ namespace nom.tam.util
         private void WriteRectangularArray(Array array)
         {
             Type elementType = array.GetType().GetElementType();
-            int totalLength = array.Length;
+            // LongLength: Length throws OverflowException for an array of more than int.MaxValue elements.
+            long wholeLength = array.LongLength;
+            int totalLength = wholeLength > int.MaxValue ? throw new IOException($"An array of {wholeLength} elements cannot be read whole: more than 2 GB (use the tiler to read it in parts).") : (int)wholeLength;
 
 #if !NETSTANDARD2_0
             // Zero-copy chunked write: read from rectangular array memory, endian-swap into _outBuf, write
@@ -927,7 +942,12 @@ namespace nom.tam.util
         /// <param name="swapSize">Element size for endian swap: 2 (short), 4 (int/float), or 8 (long/double).</param>
         private void WriteRectangularChunked(Array array, int totalLength, int elementSize, int chunkElements, int swapSize)
         {
-            int totalBytes = totalLength * elementSize;
+            long wholeBytes = (long)totalLength * elementSize;
+            if (wholeBytes > int.MaxValue)
+            {
+                throw new IOException($"An array of {wholeBytes} bytes cannot be written whole: more than 2 GB.");
+            }
+            int totalBytes = (int)wholeBytes;
             Span<byte> src = MemoryMarshal.CreateSpan(
                 ref MemoryMarshal.GetArrayDataReference(array), totalBytes);
 
