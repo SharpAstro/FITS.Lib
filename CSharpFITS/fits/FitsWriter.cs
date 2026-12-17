@@ -44,17 +44,19 @@ namespace nom.tam.fits
         /// call per couple of megabytes, small enough to be pooled; a multiple of every sample size, so
         /// a band never splits a sample.
         /// </summary>
-        private const int BandBytes = 2 * 1024 * 1024;
+        private const int DefaultBandBytes = 2 * 1024 * 1024;
 
         /// <summary>
         /// The most bytes <see cref="WriteInPlace{T}"/> swaps and writes at once: it writes the caller's own memory, so a
         /// piece costs no copy and can be large, but its bytes are a span, counted in an int. 1 GB, a multiple of every
         /// sample size.
         /// </summary>
-        private const int InPlacePieceBytes = 1 << 30;
+        private const int DefaultInPlacePieceBytes = 1 << 30;
 
         private readonly Stream _stream;
         private readonly bool _leaveOpen;
+        private readonly int _bandBytes;
+        private readonly int _inPlacePieceBytes;
         private int _bitpix;
         private long _expectedDataBytes = -1;
         private long _dataBytes;
@@ -65,7 +67,30 @@ namespace nom.tam.fits
         /// <param name="stream">A file, a compressing stream, a memory stream.</param>
         /// <param name="leaveOpen">Whether disposing the writer leaves the stream open.</param>
         public FitsWriter(Stream stream, bool leaveOpen = false)
+            : this(stream, leaveOpen, DefaultBandBytes, DefaultInPlacePieceBytes)
         {
+        }
+
+        /// <summary>
+        /// As the public constructor, with the band and piece sizes set, so a test reaches the second band and piece of
+        /// <see cref="Write{T}"/> and <see cref="WriteInPlace{T}"/> with a few samples. Both sizes must be positive
+        /// multiples of 8, so that no band or piece splits a sample.
+        /// </summary>
+        internal FitsWriter(Stream stream, bool leaveOpen, int bandBytes, int inPlacePieceBytes)
+        {
+            if (bandBytes <= 0 || bandBytes % 8 != 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(bandBytes), "The band must be a positive multiple of 8 bytes");
+            }
+
+            if (inPlacePieceBytes <= 0 || inPlacePieceBytes % 8 != 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(inPlacePieceBytes), "The piece must be a positive multiple of 8 bytes");
+            }
+
+            _bandBytes = bandBytes;
+            _inPlacePieceBytes = inPlacePieceBytes;
+
             if (stream is null)
             {
                 throw new ArgumentNullException(nameof(stream));
@@ -183,17 +208,22 @@ namespace nom.tam.fits
             // in an int, so a span of 2 GB or more (536,870,912 floats and up, one channel of a big image) threw an
             // OverflowException here before a byte was written.
             var size = Unsafe.SizeOf<T>();
-            var samplesPerBand = BandBytes / size;
-            var band = ArrayPool<byte>.Shared.Rent((int)Math.Min(BandBytes, (long)values.Length * size));
+            var samplesPerBand = _bandBytes / size;
+            var band = ArrayPool<byte>.Shared.Rent((int)Math.Min(_bandBytes, (long)values.Length * size));
             try
             {
-                for (var start = 0; start < values.Length; start += samplesPerBand)
+                // Loop on the rest of the span, never on an int index: start + samplesPerBand wrapped past int.MaxValue for a
+                // byte span longer than 2,145,386,496 samples.
+                var rest = values;
+                while (!rest.IsEmpty)
                 {
-                    var bytes = MemoryMarshal.AsBytes(values.Slice(start, Math.Min(samplesPerBand, values.Length - start)));
+                    var n = Math.Min(rest.Length, samplesPerBand);
+                    var bytes = MemoryMarshal.AsBytes(rest.Slice(0, n));
                     var chunk = band.AsSpan(0, bytes.Length);
                     bytes.CopyTo(chunk);
                     ToBigEndian<T>(chunk);
                     _stream.Write(chunk);
+                    rest = rest.Slice(n);
                 }
             }
             finally
@@ -217,15 +247,20 @@ namespace nom.tam.fits
                 return;
             }
 
-            // In pieces of at most InPlacePieceBytes, each turned into bytes on its own, for the reason Write gives: the bytes
+            // In pieces of at most the piece size, each turned into bytes on its own, for the reason Write gives: the bytes
             // of a span of 2 GB or more do not fit the int that MemoryMarshal.AsBytes counts them in.
             var size = Unsafe.SizeOf<T>();
-            var samplesPerPiece = InPlacePieceBytes / size;
-            for (var start = 0; start < values.Length; start += samplesPerPiece)
+            var samplesPerPiece = _inPlacePieceBytes / size;
+            var rest = values;
+            while (!rest.IsEmpty)
             {
-                var bytes = MemoryMarshal.AsBytes(values.Slice(start, Math.Min(samplesPerPiece, values.Length - start)));
+                // The rest of the span, not an int index: start += samplesPerPiece wrapped past int.MaxValue for a byte span
+                // over 1 GiB and threw after two pieces were written.
+                var n = Math.Min(rest.Length, samplesPerPiece);
+                var bytes = MemoryMarshal.AsBytes(rest.Slice(0, n));
                 ToBigEndian<T>(bytes);
                 _stream.Write(bytes);
+                rest = rest.Slice(n);
             }
 
             _dataBytes += (long)values.Length * size;
