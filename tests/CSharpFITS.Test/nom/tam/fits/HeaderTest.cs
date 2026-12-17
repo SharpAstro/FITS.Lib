@@ -664,14 +664,15 @@ namespace nom.tam.fits
 
         /// <summary>
         /// The bytes of a whole array are counted in a long and refused past an int: 1,200,000,000 floats are 4,800,000,000 bytes,
-        /// which wrapped to 505,032,704, so about 505 MB were read and the rest stayed zero. The seam of the real path, as a
-        /// 4.8 GB array cannot be made in a test.
+        /// which wrapped to 505,032,704, so about 505 MB were read and the rest stayed zero. A test of the HELPERS only: the wiring
+        /// into ReadRectangularArray / WriteRectangularArray needs a 2.2 GB array, which no default-run unit test can make.
         /// </summary>
         [Test]
-        public void TheBytesOfAnArrayOverTwoGigabytesAreRefusedNotWrapped()
+        public void TheByteCountHelpersRefuseMoreThanTwoGigabytesNotWrap()
         {
             Assert.Throws<IOException>(() => BufferedDataStream.WholeArrayBytes(1_200_000_000L, 4));
             Assert.That(BufferedDataStream.WholeArrayBytes(500_000_000L, 4), Is.EqualTo(2_000_000_000));
+            Assert.Throws<IOException>(() => BufferedDataStream.WholeArrayBytesToWrite(1_200_000_000L, 4));
         }
 
         /// <summary>

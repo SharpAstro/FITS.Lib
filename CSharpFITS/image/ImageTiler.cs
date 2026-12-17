@@ -36,11 +36,36 @@ namespace nom.tam.image
                 {
                     throw new IOException("Attempt to read from null file");
                 }
+                // Refuse a whole read over 2 GB before the array is allocated, so a small machine gets the
+                // IOException and not an OutOfMemoryException.
+                long wholeLength = 1;
+                foreach (int d in dims)
+                {
+                    wholeLength *= d;
+                }
+                int elementSize = Type.GetTypeCode(base_Renamed) switch
+                {
+                    TypeCode.Byte or TypeCode.SByte => 1,
+                    TypeCode.Int16 => 2,
+                    TypeCode.Int64 or TypeCode.Double => 8,
+                    _ => 4
+                };
+                if (wholeLength * elementSize > int.MaxValue)
+                {
+                    throw new IOException($"An image of {wholeLength * elementSize} bytes cannot be read whole: more than 2 GB (use the tiler to read it in parts).");
+                }
+
                 long currentOffset = f.Position;
                 Object o = ArrayFuncs.NewRectangularInstance(base_Renamed, dims);
-                f.Seek(fileOffset, SeekOrigin.Begin);
-                f.ReadArray(o);
-                f.Seek(currentOffset, SeekOrigin.Begin);
+                try
+                {
+                    f.Seek(fileOffset, SeekOrigin.Begin);
+                    f.ReadArray(o);
+                }
+                finally
+                {
+                    f.Seek(currentOffset, SeekOrigin.Begin);
+                }
                 return o;
             }
         }
