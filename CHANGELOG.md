@@ -22,7 +22,7 @@ write through `Fits.Write` of such an image has the right size, padding and head
 
 **`FitsWriter` writes a channel of 2 GB or more**, as `Fits.Write` does since this version. `Write<T>` and `WriteInPlace<T>`
 turned the whole span into bytes at once, counted in an `int`, so a span of 2 GB or more (536,870,912 floats and up) threw
-`OverflowException` before a byte was written. They take the samples a band or a piece at a time now.
+`OverflowException` before a byte was written. They take the samples a band or a piece at a time now, looping on the rest of the span so no int index wraps for a byte span over 1 GiB.
 
 ## 7.2
 
