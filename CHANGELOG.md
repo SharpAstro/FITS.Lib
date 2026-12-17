@@ -13,14 +13,14 @@ The pixels' size is a `long` for every kind of data now (the `protected internal
 ASCII table's skip and padding, the random groups' size and an undefined extension's size (its bytes are no longer allocated
 before a seekable stream skips them). `ImageTiler` finds the pixels of such an image at a `long` offset (`GetOffsetLong`,
 and `FillFileData` takes a `long`), so a tile past 2 GB is fetched from the right place. `FillFileData` is
-`protected internal virtual`, so a class outside the library that overrides it with `int delta` no longer compiles or loads
-(as `Data.dataSize` above). **Breaking for a subclass outside the library:** `Data.dataSize` (`protected internal`) is a `long`
+`protected internal virtual`, so a class outside the library that overrides it with `int delta` no longer compiles or loads.
+**Breaking for a subclass outside the library:** `Data.dataSize` (`protected internal`) is a `long`
 now, and `ImageTiler.FillFileData` (`protected internal virtual`) takes a `long delta`; no repo of the org has such a subclass,
 which is why this is 7.2 and not 7.1.x. What is still limited to 2 GB: reading the pixels into ONE array (`DataArray`) and `ImageData.Read` on a
 stream that cannot seek. `ReadHDU` on a seekable stream measures and skips such an image and `Tiler.GetTile` fetches its tiles;
 a whole-array read of more than 2 GB throws `IOException` now instead of reading a wrapped count of bytes, and so does
 writing a rectangular array of 2 GB or more (it wrapped), on net10.0 and on netstandard2.0 alike. `ImageTiler.CompleteImage`
-refuses such an image before it allocates the array and puts the stream position back even when the read fails. An undefined
+refuses an image whose array (one channel of a 3D+ cube) is over 2 GB before it allocates it and puts the stream position back even when the read fails. An undefined
 extension over 2 GB is skipped, not kept, on a stream that cannot seek.
 
 **A little junk after the last part of a gzipped file is let pass**, as in a plain file. To tell up to 64 KB of junk from a

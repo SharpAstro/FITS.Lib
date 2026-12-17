@@ -36,24 +36,7 @@ namespace nom.tam.image
                 {
                     throw new IOException("Attempt to read from null file");
                 }
-                // Refuse a whole read over 2 GB before the array is allocated, so a small machine gets the
-                // IOException and not an OutOfMemoryException.
-                long wholeLength = 1;
-                foreach (int d in dims)
-                {
-                    wholeLength *= d;
-                }
-                int elementSize = Type.GetTypeCode(base_Renamed) switch
-                {
-                    TypeCode.Byte or TypeCode.SByte => 1,
-                    TypeCode.Int16 => 2,
-                    TypeCode.Int64 or TypeCode.Double => 8,
-                    _ => 4
-                };
-                if (wholeLength * elementSize > int.MaxValue)
-                {
-                    throw new IOException($"An image of {wholeLength * elementSize} bytes cannot be read whole: more than 2 GB (use the tiler to read it in parts).");
-                }
+                CheckChannelFitsAnArray(dims, base_Renamed);
 
                 long currentOffset = f.Position;
                 Object o = ArrayFuncs.NewRectangularInstance(base_Renamed, dims);
@@ -67,6 +50,22 @@ namespace nom.tam.image
                     f.Seek(currentOffset, SeekOrigin.Begin);
                 }
                 return o;
+            }
+        }
+
+        /// <summary>
+        /// Refuses an image whose innermost array (one channel of a 3D+ image, the whole of a 1D or 2D one) is over
+        /// 2 GB, before it is allocated, so a small machine gets the IOException and not an OutOfMemoryException.
+        /// A 3D+ image is an Array[] of per-channel rectangular arrays, read one channel at a time, so only a channel
+        /// has to fit an int.
+        /// </summary>
+        internal static void CheckChannelFitsAnArray(int[] dims, Type elementType)
+        {
+            long length = dims.Length == 1 ? dims[0] : (long)dims[dims.Length - 2] * dims[dims.Length - 1];
+            long bytes = length * BufferedDataStream.ElementSizeOf(elementType);
+            if (bytes > int.MaxValue)
+            {
+                throw new IOException($"An image array of {bytes} bytes cannot be read whole: more than 2 GB (use the tiler to read it in parts).");
             }
         }
 
