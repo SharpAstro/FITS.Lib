@@ -46,6 +46,13 @@ namespace nom.tam.fits
         /// </summary>
         private const int BandBytes = 2 * 1024 * 1024;
 
+        /// <summary>
+        /// The most bytes <see cref="WriteInPlace{T}"/> swaps and writes at once: it writes the caller's own memory, so a
+        /// piece costs no copy and can be large, but its bytes are a span, counted in an int. 1 GB, a multiple of every
+        /// sample size.
+        /// </summary>
+        private const int InPlacePieceBytes = 1 << 30;
+
         private readonly Stream _stream;
         private readonly bool _leaveOpen;
         private int _bitpix;
@@ -172,14 +179,19 @@ namespace nom.tam.fits
                 return;
             }
 
-            var bytes = MemoryMarshal.AsBytes(values);
-            var band = ArrayPool<byte>.Shared.Rent(Math.Min(BandBytes, bytes.Length));
+            // A band of whole samples at a time, each turned into bytes on its own: the bytes of the whole span are counted
+            // in an int, so a span of 2 GB or more (536,870,912 floats and up, one channel of a big image) threw an
+            // OverflowException here before a byte was written.
+            var size = Unsafe.SizeOf<T>();
+            var samplesPerBand = BandBytes / size;
+            var band = ArrayPool<byte>.Shared.Rent((int)Math.Min(BandBytes, (long)values.Length * size));
             try
             {
-                for (var offset = 0; offset < bytes.Length; offset += BandBytes)
+                for (var start = 0; start < values.Length; start += samplesPerBand)
                 {
-                    var chunk = band.AsSpan(0, Math.Min(BandBytes, bytes.Length - offset));
-                    bytes.Slice(offset, chunk.Length).CopyTo(chunk);
+                    var bytes = MemoryMarshal.AsBytes(values.Slice(start, Math.Min(samplesPerBand, values.Length - start)));
+                    var chunk = band.AsSpan(0, bytes.Length);
+                    bytes.CopyTo(chunk);
                     ToBigEndian<T>(chunk);
                     _stream.Write(chunk);
                 }
@@ -189,7 +201,7 @@ namespace nom.tam.fits
                 ArrayPool<byte>.Shared.Return(band);
             }
 
-            _dataBytes += bytes.Length;
+            _dataBytes += (long)values.Length * size;
         }
 
         /// <summary>
@@ -205,10 +217,18 @@ namespace nom.tam.fits
                 return;
             }
 
-            var bytes = MemoryMarshal.AsBytes(values);
-            ToBigEndian<T>(bytes);
-            _stream.Write(bytes);
-            _dataBytes += bytes.Length;
+            // In pieces of at most InPlacePieceBytes, each turned into bytes on its own, for the reason Write gives: the bytes
+            // of a span of 2 GB or more do not fit the int that MemoryMarshal.AsBytes counts them in.
+            var size = Unsafe.SizeOf<T>();
+            var samplesPerPiece = InPlacePieceBytes / size;
+            for (var start = 0; start < values.Length; start += samplesPerPiece)
+            {
+                var bytes = MemoryMarshal.AsBytes(values.Slice(start, Math.Min(samplesPerPiece, values.Length - start)));
+                ToBigEndian<T>(bytes);
+                _stream.Write(bytes);
+            }
+
+            _dataBytes += (long)values.Length * size;
         }
 
         /// <summary>

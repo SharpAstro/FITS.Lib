@@ -20,6 +20,10 @@ The refusals of 7.2 are gone with the guard behind them. The count of bytes `Rea
 write through `Fits.Write` of such an image has the right size, padding and header (the sizing is covered by a test of a 2.4 GB cube at the `ImageData` level). `BasicHDU.Size` sums in a long too.
 `Fits.Write` to a stream that cannot read (a pipe, a write-only file) no longer throws: `BufferedDataStream` makes its `BinaryReader` only for a readable stream.
 
+**`FitsWriter` writes a channel of 2 GB or more**, as `Fits.Write` does since this version. `Write<T>` and `WriteInPlace<T>`
+turned the whole span into bytes at once, counted in an `int`, so a span of 2 GB or more (536,870,912 floats and up) threw
+`OverflowException` before a byte was written. They take the samples a band or a piece at a time now.
+
 ## 7.2
 
 **An image of 2 GB or more is read whole, and the part after it is found** (#17). `Fits.ReadHDU` counted the pixels in an `int`

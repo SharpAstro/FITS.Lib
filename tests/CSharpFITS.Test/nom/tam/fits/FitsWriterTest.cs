@@ -222,6 +222,34 @@ namespace nom.tam.fits
             Assert.Throws<ArgumentOutOfRangeException>(() => FitsWriter.ImageHeader(16, 2, 0), "an empty axis");
         }
 
+        /// <summary>
+        /// One channel of 2.4 GB, 600,000,000 floats (20,000 x 30,000), is written whole by <see cref="FitsWriter.Write{T}"/> and
+        /// by <see cref="FitsWriter.WriteInPlace{T}"/>: the bytes of the whole span did not fit an int, so both threw an
+        /// OverflowException before a byte was written. Needs the 2.4 GB array, so it runs when asked for.
+        /// </summary>
+        [Test]
+        [Explicit("Needs 2.6 GB of free memory.")]
+        [Category("Heavy")]
+        public void AChannelOfMoreThanTwoGigabytesIsWrittenWhole([Values] bool inPlace)
+        {
+            const int Columns = 20_000, Rows = 30_000;
+            var samples = new float[(long)Columns * Rows];
+            using var writer = new FitsWriter(Stream.Null);
+            writer.WriteHeader(FitsWriter.ImageHeader(-32, Columns, Rows));
+
+            if (inPlace)
+            {
+                writer.WriteInPlace<float>(samples);
+            }
+            else
+            {
+                writer.Write<float>(samples);
+            }
+            writer.Finish();
+
+            Assert.That(writer.DataBytesWritten, Is.EqualTo(4L * Columns * Rows));
+        }
+
         private static T[,] Fill<T>(Func<int, int, T> value)
         {
             var image = new T[Height, Width];
