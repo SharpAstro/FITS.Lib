@@ -279,13 +279,64 @@ namespace nom.tam.fits
         {
             const int Columns = 49_152, Rows = 32_768;
             var samples = GC.AllocateUninitializedArray<byte>(1_610_612_736);
-            using var writer = new FitsWriter(Stream.Null);
+            var counter = new CountingStream();
+            using var writer = new FitsWriter(counter);
             writer.WriteHeader(FitsWriter.ImageHeader(8, Columns, Rows));
+            var headerBytes = counter.Count;
 
             writer.WriteInPlace<byte>(samples);
             writer.Finish();
 
-            Assert.That(writer.DataBytesWritten, Is.EqualTo((long)Columns * Rows));
+            var data = (long)Columns * Rows;
+            Assert.That(writer.DataBytesWritten, Is.EqualTo(data));
+            // DataBytesWritten is computed from the span, so count what reached the stream too.
+            var padded = (data + FitsWriter.BlockSize - 1) / FitsWriter.BlockSize * FitsWriter.BlockSize;
+            Assert.That(counter.Count, Is.EqualTo(headerBytes + padded), "the stream received every byte and the block padding");
+        }
+
+        /// <summary>
+        /// A byte span of 2,146,000,000 bytes, past the 2,145,386,496 an int band index reached, goes through
+        /// <see cref="FitsWriter.Write{T}"/>, which reads every source page, so it runs when asked for.
+        /// </summary>
+        [Test]
+        [Explicit("Needs 2.1 GB of free memory and reads every page of it.")]
+        [Category("Heavy")]
+        public void AByteSpanPastTheIntBandIndexIsWrittenWhole()
+        {
+            const int Columns = 2_000, Rows = 1_073_000; // 2,146,000,000 bytes
+            var samples = new byte[(long)Columns * Rows];
+            var counter = new CountingStream();
+            using var writer = new FitsWriter(counter);
+            writer.WriteHeader(FitsWriter.ImageHeader(8, Columns, Rows));
+            var headerBytes = counter.Count;
+
+            writer.Write<byte>(samples);
+            writer.Finish();
+
+            var data = (long)Columns * Rows;
+            Assert.That(writer.DataBytesWritten, Is.EqualTo(data));
+            var padded = (data + FitsWriter.BlockSize - 1) / FitsWriter.BlockSize * FitsWriter.BlockSize;
+            Assert.That(counter.Count, Is.EqualTo(headerBytes + padded));
+        }
+
+        /// <summary>A write-only stream that discards its bytes and counts them in a long.</summary>
+        private sealed class CountingStream : Stream
+        {
+            public long Count { get; private set; }
+
+            public override bool CanRead => false;
+            public override bool CanSeek => false;
+            public override bool CanWrite => true;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => Count += count;
+#if NET
+            public override void Write(ReadOnlySpan<byte> buffer) => Count += buffer.Length;
+#endif
         }
 
         private static void AssertBandsAndPieces<T>(T[,] image, int bitpix, int bandBytes, int pieceBytes) where T : unmanaged
