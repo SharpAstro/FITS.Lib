@@ -823,12 +823,41 @@ namespace nom.tam.fits
         [Test]
         public void FitsWriteToAStreamThatCannotReadWorks()
         {
+            var image = new float[10, 10];
+            for (int y = 0; y < 10; y++)
+            {
+                for (int x = 0; x < 10; x++)
+                {
+                    image[y, x] = y * 10 + x;
+                }
+            }
             var fits = new Fits();
-            fits.AddHDU(FitsFactory.HDUFactory(new float[10, 10]));
-            var counter = new CountingStream();
-            fits.Write(counter);
-            Assert.That(counter.Count, Is.GreaterThan(0));
-            Assert.That(counter.Count % 2880, Is.EqualTo(0));
+            fits.AddHDU(FitsFactory.HDUFactory(image));
+            var sink = new MemoryStream();
+            fits.Write(new WriteOnlyStream(sink));
+            Assert.That(sink.Length % 2880, Is.EqualTo(0));
+
+            sink.Position = 0;
+            using var input = new Fits(sink);
+            var hdu = (ImageHDU)input.ReadHDU();
+            Assert.That((float[,])hdu.Data.DataArray, Is.EqualTo(image));
+        }
+
+        /// <summary>A stream that writes to another and cannot read, as a pipe or a file opened FileAccess.Write.</summary>
+        private sealed class WriteOnlyStream(Stream inner) : Stream
+        {
+            public override bool CanRead => false;
+            public override bool CanSeek => false;
+            public override bool CanWrite => true;
+            public override long Length => inner.Length;
+            public override long Position { get => inner.Position; set => throw new NotSupportedException(); }
+            public override void Flush() => inner.Flush();
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
+            // Closing the wrapper must not close the sink the test reads back.
+            protected override void Dispose(bool disposing) { }
         }
 
         /// <summary>An HDU of more than 2 GB reports its size without wrapping.</summary>
