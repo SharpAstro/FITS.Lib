@@ -791,6 +791,8 @@ namespace nom.tam.fits
 
         /// <summary>A rectangular array of more than int.MaxValue elements is counted without Array.Length throwing.</summary>
         [Test]
+        [Explicit("Allocates a 2.15 GB array.")]
+        [Category("Heavy")]
         public void ARectangularArrayOfMoreThanIntMaxElementsIsSized()
         {
             var array = new byte[46_341, 46_341]; // 2,147,488,281 bytes
@@ -815,6 +817,28 @@ namespace nom.tam.fits
             fits.Write(counter);
             Assert.That(counter.Count, Is.GreaterThan(2_400_000_000L));
             Assert.That(counter.Count % 2880, Is.EqualTo(0));
+        }
+
+        /// <summary>Fits.Write to a stream that cannot read (a pipe, a write-only file) must not throw from the BinaryReader.</summary>
+        [Test]
+        public void FitsWriteToAStreamThatCannotReadWorks()
+        {
+            var fits = new Fits();
+            fits.AddHDU(FitsFactory.HDUFactory(new float[10, 10]));
+            var counter = new CountingStream();
+            fits.Write(counter);
+            Assert.That(counter.Count, Is.GreaterThan(0));
+            Assert.That(counter.Count % 2880, Is.EqualTo(0));
+        }
+
+        /// <summary>An HDU of more than 2 GB reports its size without wrapping.</summary>
+        [Test]
+        public void AnHduOfMoreThanTwoGigabytesReportsItsSizeInALong()
+        {
+            var cube = new Array[3000];
+            Array.Fill(cube, new float[1000, 200]);
+            var hdu = FitsFactory.HDUFactory(cube);
+            Assert.That(hdu.Size, Is.GreaterThan(2_400_000_000L));
         }
 
         private sealed class CountingStream : Stream
