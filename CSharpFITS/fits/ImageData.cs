@@ -404,15 +404,6 @@ namespace nom.tam.fits
 			}
 			else
 			{
-				// Refuse a too big channel before allocating it, not after (and a 1D one is not read as 0 bytes).
-				try
-				{
-					nom.tam.image.ImageTiler.CheckChannelFitsAnArray(dataDescription.dims, dataDescription.type);
-				}
-				catch (IOException e)
-				{
-					throw new FitsException("Unable to read image data:", e);
-				}
 				dataArray = ArrayFuncs.NewRectangularInstance(dataDescription.type, dataDescription.dims);
 				try
 				{

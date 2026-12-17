@@ -36,8 +36,6 @@ namespace nom.tam.image
                 {
                     throw new IOException("Attempt to read from null file");
                 }
-                CheckChannelFitsAnArray(dims, base_Renamed);
-
                 long currentOffset = f.Position;
                 Object o = ArrayFuncs.NewRectangularInstance(base_Renamed, dims);
                 try
@@ -50,23 +48,6 @@ namespace nom.tam.image
                     f.Seek(currentOffset, SeekOrigin.Begin);
                 }
                 return o;
-            }
-        }
-
-        /// <summary>
-        /// Refuses an image whose innermost array (one channel of a 3D+ image, the whole of a 1D or 2D one) is over
-        /// 2 GB, before it is allocated, so a small machine gets the IOException and not an OutOfMemoryException.
-        /// A 3D+ image is an Array[] of per-channel rectangular arrays, read one channel at a time, so only a channel
-        /// has to fit an int.
-        /// </summary>
-        internal static void CheckChannelFitsAnArray(int[] dims, Type elementType)
-        {
-            // An empty dims is one element, as ArrayFuncs.NewRectangularInstance takes it.
-            long length = dims.Length == 0 ? 1 : dims.Length == 1 ? dims[0] : (long)dims[dims.Length - 2] * dims[dims.Length - 1];
-            long bytes = length * BufferedDataStream.ElementSizeOf(elementType);
-            if (bytes > int.MaxValue)
-            {
-                throw new IOException($"An image array of {bytes} bytes cannot be read whole: more than 2 GB (use the tiler to read it in parts).");
             }
         }
 

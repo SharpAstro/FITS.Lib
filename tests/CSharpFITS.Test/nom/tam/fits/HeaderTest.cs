@@ -634,9 +634,8 @@ namespace nom.tam.fits
         /// <summary>
         /// The pixels of the last row of an image of 4.8 GB are fetched from the right place by the tiler: the offset of a tile past
         /// 2 GB is a long (with the int offset back, the tile reads from the wrapped offset and comes out as zeros).
-        /// The other half, <c>DataArray</c> of such an image, cannot be a unit test: it allocates the 4.8 GB array, and
-        /// <see cref="HoledStream"/> reads byte by byte. It is refused with an <see cref="IOException"/> by
-        /// <c>ReadRectangularArray</c> instead, which is tested below.
+        /// The other half, <c>DataArray</c> of such an image, is read whole in pieces: the pieces are tested below on small
+        /// arrays, and on a real channel of 2.2 GB by an explicit test, as a default run cannot allocate one.
         /// </summary>
         [Test]
         public void TheLastRowOfAnImageOverTwoGigabytesIsFetchedByTheTiler()
@@ -663,37 +662,152 @@ namespace nom.tam.fits
         }
 
         /// <summary>
-        /// The bytes of a whole array are counted in a long and refused past an int: 1,200,000,000 floats are 4,800,000,000 bytes,
-        /// which wrapped to 505,032,704, so about 505 MB were read and the rest stayed zero. A test of the HELPERS only: the wiring
-        /// into ReadRectangularArray / WriteRectangularArray needs a 2.2 GB array, which no default-run unit test can make.
+        /// A whole array goes in pieces of <see cref="BufferedDataStream.PieceBytes"/>, so one channel of 2 GB or more is read and
+        /// written (FITS.Lib#17: its byte count wrapped, then 7.2 refused it). Here a small piece makes a small array go in many
+        /// pieces: the file is the same, byte for byte, as one written in a single piece, and it reads back the same, for every
+        /// pixel type, an array of one, two and three axes, a piece that does not divide the array, and a read that goes past the
+        /// stream's buffer (more than 128 KB).
         /// </summary>
-        [Test]
-        public void TheByteCountHelpersRefuseMoreThanTwoGigabytesNotWrap()
+        [TestCase(typeof(byte), new[] { 37, 101 })]
+        [TestCase(typeof(sbyte), new[] { 37, 101 })]
+        [TestCase(typeof(short), new[] { 37, 101 })]
+        [TestCase(typeof(int), new[] { 37, 101 })]
+        [TestCase(typeof(long), new[] { 37, 101 })]
+        [TestCase(typeof(float), new[] { 37, 101 })]
+        [TestCase(typeof(double), new[] { 37, 101 })]
+        [TestCase(typeof(float), new[] { 3737 })]
+        [TestCase(typeof(short), new[] { 3, 37, 101 })]
+        [TestCase(typeof(double), new[] { 200, 300 })]
+        public void AWholeArrayGoesInPiecesAndComesBackTheSame(Type elementType, int[] dims)
         {
-            Assert.Throws<IOException>(() => BufferedDataStream.WholeArrayBytes(1_200_000_000L, 4));
-            Assert.That(BufferedDataStream.WholeArrayBytes(500_000_000L, 4), Is.EqualTo(2_000_000_000));
-            Assert.Throws<IOException>(() => BufferedDataStream.WholeArrayBytesToWrite(1_200_000_000L, 4));
+            Array written = ArrayFuncs.NewRectangularInstance(elementType, dims);
+            FillWithKnownBytes(written, new Random(dims.Sum()));
+
+            byte[] inOnePiece = WriteWhole(written, pieceBytes: null);
+            byte[] inPieces = WriteWhole(written, pieceBytes: 64);
+            Assert.That(inPieces, Is.EqualTo(inOnePiece), "the pieces change nothing in the file");
+
+            Array read = ArrayFuncs.NewRectangularInstance(elementType, dims);
+            var input = new BufferedDataStream(new MemoryStream(inPieces, false)) { PieceBytes = 64 };
+            input.ReadArray(read);
+            Assert.That(BytesOf(read), Is.EqualTo(BytesOf(written)));
         }
 
         /// <summary>
-        /// The whole-image guard counts one channel, the innermost array, as a 3D+ image is read channel by channel.
+        /// A one-axis array of pixels longer than a piece is read in pieces too, as a two-axis one is: the one-axis read counted
+        /// its bytes in an int, so one of 2 GB or more was read as nothing. That read lets a cut stream pass in silence, the read
+        /// in pieces says so, which is how this test tells which of the two read the array.
         /// </summary>
         [Test]
-        public void TheImageGuardCountsOneChannelNotTheWholeCube()
+        public void AOneAxisArrayLongerThanAPieceIsReadInPiecesAndACutStreamSaysSo()
         {
-            Assert.DoesNotThrow(() => nom.tam.image.ImageTiler.CheckChannelFitsAnArray(new[] { 3, 30000, 30000 }, typeof(byte)));
-            Assert.Throws<IOException>(() => nom.tam.image.ImageTiler.CheckChannelFitsAnArray(new[] { 30000, 40000 }, typeof(float)));
-            Assert.Throws<IOException>(() => nom.tam.image.ImageTiler.CheckChannelFitsAnArray(new[] { 600_000_000 }, typeof(float)));
-            Assert.DoesNotThrow(() => nom.tam.image.ImageTiler.CheckChannelFitsAnArray(new int[0], typeof(float)));
+            byte[] half = WriteWhole(new float[50], pieceBytes: null);
+            var input = new BufferedDataStream(new MemoryStream(half, false)) { PieceBytes = 64 };
+
+            Assert.Throws<EndOfStreamException>(() => input.ReadArray(new float[100]));
         }
 
-        /// <summary>CompleteImage calls the guard: it refuses before allocating or reading anything.</summary>
-        [Test]
-        public void CompleteImageOfAnImageOverTwoGigabytesIsRefusedBeforeAnyAllocation()
+        /// <summary>A piece is a positive multiple of 8 bytes, so no element is split between two pieces.</summary>
+        [TestCase(0)]
+        [TestCase(-8)]
+        [TestCase(12)]
+        public void APieceThatWouldSplitAnElementIsRefused(int pieceBytes)
         {
-            var fits = new Fits(new HoledStream(HeaderOfABigImage(), 4_800_000_000L - 160_000L, TheSmallPartAfterIt()), compressed: false);
-            var hdu = (ImageHDU)fits.ReadHDU();
-            Assert.Throws<IOException>(() => _ = hdu.Tiler.CompleteImage);
+            var stream = new BufferedDataStream(new MemoryStream());
+            Assert.Throws<ArgumentOutOfRangeException>(() => stream.PieceBytes = pieceBytes);
+        }
+
+        /// <summary>
+        /// A real channel of 2.2 GB, 33,000 x 33,334 shorts, is written to a file and read back whole: the case of FITS.Lib#17
+        /// itself, which a default run cannot hold (it needs 2.5 GB of memory and 2.2 GB of disk), so it runs when asked for.
+        /// </summary>
+        [Test]
+        [Explicit("Needs 2.5 GB of free memory and 2.2 GB of disk.")]
+        [Category("Heavy")]
+        public void AChannelOfMoreThanTwoGigabytesIsWrittenAndReadBackWhole()
+        {
+            const int Rows = 33_000, Columns = 33_334;
+            var channel = new short[Rows, Columns];
+            for (int y = 0; y < Rows; y++)
+            {
+                for (int x = 0; x < Columns; x++)
+                {
+                    channel[y, x] = (short)(y * 31 + x);
+                }
+            }
+            string file = Path.Combine(Path.GetTempPath(), $"fitslib-2gb-{Guid.NewGuid():N}.bin");
+            try
+            {
+                using (var output = new BufferedDataStream(new FileStream(file, FileMode.CreateNew, FileAccess.Write)))
+                {
+                    output.WriteArray(channel);
+                    output.Flush();
+                }
+                Assert.That(new FileInfo(file).Length, Is.EqualTo(2L * Rows * Columns), "every byte written");
+
+                Array.Clear(channel);
+                using (var input = new BufferedDataStream(new FileStream(file, FileMode.Open, FileAccess.Read)))
+                {
+                    input.ReadArray(channel);
+                }
+                for (int y = 0; y < Rows; y++)
+                {
+                    for (int x = 0; x < Columns; x++)
+                    {
+                        if (channel[y, x] != (short)(y * 31 + x))
+                        {
+                            Assert.Fail($"pixel ({y}, {x}) read back as {channel[y, x]}, not {(short)(y * 31 + x)}");
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                File.Delete(file);
+            }
+        }
+
+        private static byte[] WriteWhole(Array array, int? pieceBytes)
+        {
+            var bytes = new MemoryStream();
+            var output = new BufferedDataStream(bytes);
+            if (pieceBytes is { } piece)
+            {
+                output.PieceBytes = piece;
+            }
+            output.WriteArray(array);
+            output.Flush();
+            return bytes.ToArray();
+        }
+
+        /// <summary>The array's own bytes, in the machine's order, for a comparison that a NaN cannot fool (an array of
+        /// arrays, as a three-axis image is, gives its arrays' bytes one after the other).</summary>
+        private static byte[] BytesOf(Array array)
+        {
+            if (!array.GetType().GetElementType().IsPrimitive)
+            {
+                return array.Cast<Array>().SelectMany(BytesOf).ToArray();
+            }
+            var bytes = new byte[array.LongLength * BufferedDataStream.ElementSizeOf(array.GetType().GetElementType())];
+            System.Runtime.InteropServices.MemoryMarshal.CreateSpan(
+                ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(array), bytes.Length).CopyTo(bytes);
+            return bytes;
+        }
+
+        private static void FillWithKnownBytes(Array array, Random random)
+        {
+            if (!array.GetType().GetElementType().IsPrimitive)
+            {
+                foreach (Array inner in array)
+                {
+                    FillWithKnownBytes(inner, random);
+                }
+                return;
+            }
+            var bytes = new byte[array.LongLength * BufferedDataStream.ElementSizeOf(array.GetType().GetElementType())];
+            random.NextBytes(bytes);
+            bytes.CopyTo(System.Runtime.InteropServices.MemoryMarshal.CreateSpan(
+                ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(array), bytes.Length));
         }
 
         /// <summary>
