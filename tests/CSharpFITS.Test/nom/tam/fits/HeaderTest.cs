@@ -718,13 +718,14 @@ namespace nom.tam.fits
         }
 
         /// <summary>
-        /// A real channel of 2.2 GB, 33,000 x 33,334 shorts, is written to a file and read back whole: the case of FITS.Lib#17
-        /// itself, which a default run cannot hold (it needs 2.5 GB of memory and 2.2 GB of disk), so it runs when asked for.
+        /// A real channel of 2.2 GB, 33,000 x 33,334 shorts, goes through the public path: Fits.Write of an ImageHDU into a file,
+        /// then Fits.ReadHDU and DataArray, and the pixels are checked. The case of FITS.Lib#17 itself, which a default run cannot
+        /// hold (it needs about 4.5 GB of memory, two arrays, and 2.2 GB of disk), so it runs when asked for.
         /// </summary>
         [Test]
-        [Explicit("Needs 2.5 GB of free memory and 2.2 GB of disk.")]
+        [Explicit("Needs 4.5 GB of free memory and 2.2 GB of disk.")]
         [Category("Heavy")]
-        public void AChannelOfMoreThanTwoGigabytesIsWrittenAndReadBackWhole()
+        public void AChannelOfMoreThanTwoGigabytesIsWrittenAndReadBackWholeByFits()
         {
             const int Rows = 33_000, Columns = 33_334;
             var channel = new short[Rows, Columns];
@@ -735,28 +736,29 @@ namespace nom.tam.fits
                     channel[y, x] = (short)(y * 31 + x);
                 }
             }
-            string file = Path.Combine(Path.GetTempPath(), $"fitslib-2gb-{Guid.NewGuid():N}.bin");
+            string file = Path.Combine(Path.GetTempPath(), $"fitslib-2gb-{Guid.NewGuid():N}.fits");
             try
             {
-                using (var output = new BufferedDataStream(new FileStream(file, FileMode.CreateNew, FileAccess.Write)))
+                using (var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write))
                 {
-                    output.WriteArray(channel);
-                    output.Flush();
+                    var fits = new Fits();
+                    fits.AddHDU(FitsFactory.HDUFactory(channel));
+                    fits.Write(output);
                 }
-                Assert.That(new FileInfo(file).Length, Is.EqualTo(2L * Rows * Columns), "every byte written");
+                Assert.That(new FileInfo(file).Length % 2880, Is.EqualTo(0), "a whole number of FITS blocks");
+                Assert.That(new FileInfo(file).Length, Is.GreaterThan(2L * Rows * Columns), "the header and the padding are there");
 
-                Array.Clear(channel);
-                using (var input = new BufferedDataStream(new FileStream(file, FileMode.Open, FileAccess.Read)))
-                {
-                    input.ReadArray(channel);
-                }
+                channel = null;
+                using var input = new Fits(file, FileAccess.Read);
+                var hdu = (ImageHDU)input.ReadHDU();
+                var read = (short[,])hdu.Data.DataArray;
                 for (int y = 0; y < Rows; y++)
                 {
                     for (int x = 0; x < Columns; x++)
                     {
-                        if (channel[y, x] != (short)(y * 31 + x))
+                        if (read[y, x] != (short)(y * 31 + x))
                         {
-                            Assert.Fail($"pixel ({y}, {x}) read back as {channel[y, x]}, not {(short)(y * 31 + x)}");
+                            Assert.Fail($"pixel ({y}, {x}) read back as {read[y, x]}, not {(short)(y * 31 + x)}");
                         }
                     }
                 }
@@ -765,6 +767,69 @@ namespace nom.tam.fits
             {
                 File.Delete(file);
             }
+        }
+
+        /// <summary>
+        /// An ImageData made from an array of 2 GB or more sizes it in a long: with an int the size wrapped (to a negative
+        /// number, or to exactly 0 for 4 GiB, so nothing was written) and the padding after the write threw. The cube
+        /// repeats ONE small channel, so the test allocates under 5 MB, not 2 GB.
+        /// </summary>
+        [TestCase(3000, 1000, 200, 2_400_000_000L)]
+        [TestCase(1024, 1024, 1024, 4_294_967_296L)]
+        public void AnImageDataOfMoreThanTwoGigabytesIsSizedInALong(int channels, int rows, int columns, long expectedBytes)
+        {
+            var cube = new Array[channels];
+            Array.Fill(cube, new float[rows, columns]);
+
+            Assert.That(ArrayFuncs.ComputeLSize(cube), Is.EqualTo(expectedBytes));
+            Assert.Throws<OverflowException>(() => ArrayFuncs.ComputeSize(cube), "an int cannot hold it, and says so");
+            var data = new ImageData(cube);
+            Assert.That(data.TrueSize, Is.EqualTo(expectedBytes));
+            Assert.That(data.Size % 2880, Is.EqualTo(0), "a whole number of FITS blocks");
+            Assert.That(data.Size - data.TrueSize, Is.InRange(0L, 2879L));
+        }
+
+        /// <summary>A rectangular array of more than int.MaxValue elements is counted without Array.Length throwing.</summary>
+        [Test]
+        public void ARectangularArrayOfMoreThanIntMaxElementsIsSized()
+        {
+            var array = new byte[46_341, 46_341]; // 2,147,488,281 bytes
+            Assert.That(ArrayFuncs.ComputeLSize(array), Is.EqualTo(46_341L * 46_341L));
+        }
+
+        /// <summary>
+        /// The public path: a 2.4 GB cube (3,000 references to one 800 KB channel) goes through Fits.Write into a stream that
+        /// discards and counts its bytes: header, all the pixels and the padding arrive, a multiple of 2880. It writes 2.4 GB
+        /// from memory, so it runs when asked for.
+        /// </summary>
+        [Test]
+        [Explicit("Writes 2.4 GB through a discarding stream.")]
+        [Category("Heavy")]
+        public void ACubeOfMoreThanTwoGigabytesIsWrittenByFitsWithItsPadding()
+        {
+            var cube = new Array[3000];
+            Array.Fill(cube, new float[1000, 200]);
+            var fits = new Fits();
+            fits.AddHDU(FitsFactory.HDUFactory(cube));
+            var counter = new CountingStream();
+            fits.Write(counter);
+            Assert.That(counter.Count, Is.GreaterThan(2_400_000_000L));
+            Assert.That(counter.Count % 2880, Is.EqualTo(0));
+        }
+
+        private sealed class CountingStream : Stream
+        {
+            public long Count { get; private set; }
+            public override bool CanRead => false;
+            public override bool CanSeek => false;
+            public override bool CanWrite => true;
+            public override long Length => Count;
+            public override long Position { get => Count; set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => Count += count;
         }
 
         private static byte[] WriteWhole(Array array, int? pieceBytes)
