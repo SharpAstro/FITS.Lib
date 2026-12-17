@@ -684,6 +684,16 @@ namespace nom.tam.fits
             Assert.DoesNotThrow(() => nom.tam.image.ImageTiler.CheckChannelFitsAnArray(new[] { 3, 30000, 30000 }, typeof(byte)));
             Assert.Throws<IOException>(() => nom.tam.image.ImageTiler.CheckChannelFitsAnArray(new[] { 30000, 40000 }, typeof(float)));
             Assert.Throws<IOException>(() => nom.tam.image.ImageTiler.CheckChannelFitsAnArray(new[] { 600_000_000 }, typeof(float)));
+            Assert.DoesNotThrow(() => nom.tam.image.ImageTiler.CheckChannelFitsAnArray(new int[0], typeof(float)));
+        }
+
+        /// <summary>CompleteImage calls the guard: it refuses before allocating or reading anything.</summary>
+        [Test]
+        public void CompleteImageOfAnImageOverTwoGigabytesIsRefusedBeforeAnyAllocation()
+        {
+            var fits = new Fits(new HoledStream(HeaderOfABigImage(), 4_800_000_000L - 160_000L, TheSmallPartAfterIt()), compressed: false);
+            var hdu = (ImageHDU)fits.ReadHDU();
+            Assert.Throws<IOException>(() => _ = hdu.Tiler.CompleteImage);
         }
 
         /// <summary>

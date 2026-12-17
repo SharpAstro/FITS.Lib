@@ -61,7 +61,8 @@ namespace nom.tam.image
         /// </summary>
         internal static void CheckChannelFitsAnArray(int[] dims, Type elementType)
         {
-            long length = dims.Length == 1 ? dims[0] : (long)dims[dims.Length - 2] * dims[dims.Length - 1];
+            // An empty dims is one element, as ArrayFuncs.NewRectangularInstance takes it.
+            long length = dims.Length == 0 ? 1 : dims.Length == 1 ? dims[0] : (long)dims[dims.Length - 2] * dims[dims.Length - 1];
             long bytes = length * BufferedDataStream.ElementSizeOf(elementType);
             if (bytes > int.MaxValue)
             {
