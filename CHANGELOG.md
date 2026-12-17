@@ -5,6 +5,28 @@ Newest first. The version is set in one place, `VersionMajorMinor` in
 
 Releases before 5.0 predate this file; `git log` is their record.
 
+## 7.2
+
+**An image of 2 GB or more is read whole, and the part after it is found** (#17). `Fits.ReadHDU` counted the pixels in an `int`
+too: the data's `Size` came out wrong and the skip over the pixels wrapped, so the next part was looked for inside the image.
+The pixels' size is a `long` for every kind of data now (the `protected internal` field `Data.dataSize` with it). So it is for the
+ASCII table's skip and padding, the random groups' size and an undefined extension's size (its bytes are no longer allocated
+before a seekable stream skips them). `ImageTiler` finds the pixels of such an image at a `long` offset (`GetOffsetLong`,
+and `FillFileData` takes a `long`), so a tile past 2 GB is fetched from the right place. `FillFileData` is
+`protected internal virtual`, so a class outside the library that overrides it with `int delta` no longer compiles or loads
+(as `Data.dataSize` above). **Breaking for a subclass outside the library:** `Data.dataSize` (`protected internal`) is a `long`
+now, and `ImageTiler.FillFileData` (`protected internal virtual`) takes a `long delta`; no repo of the org has such a subclass,
+which is why this is 7.2 and not 7.1.x. What is still limited to 2 GB: reading the pixels into ONE array (`DataArray`) and `ImageData.Read` on a
+stream that cannot seek. `ReadHDU` on a seekable stream measures and skips such an image and `Tiler.GetTile` fetches its tiles;
+a whole-array read of more than 2 GB throws `IOException` now instead of reading a wrapped count of bytes, and so does
+writing a rectangular array of 2 GB or more (it wrapped), on net10.0 and on netstandard2.0 alike. `ImageTiler.CompleteImage`
+refuses such an image before it allocates the array and puts the stream position back even when the read fails. An undefined
+extension over 2 GB is skipped, not kept, on a stream that cannot seek.
+
+**A little junk after the last part of a gzipped file is let pass**, as in a plain file. To tell up to 64 KB of junk from a
+broken file, `Fits.Read` asked the stream how much was left, which a gzipped stream cannot say, so it threw
+`NotSupportedException`. Such a stream is read on to its end now, at most 64 KB.
+
 ## 7.1
 
 **The headers of a gzipped file can be read without its pixels** (#15). `Fits.ReadHDUHeaderOnly` threw
@@ -14,22 +36,6 @@ Releases before 5.0 predate this file; `git log` is their record.
 **The data of 2 GB or more is measured whole by its header.** `Header.DataSize` was counted in an `int`, so a larger image's size
 came out wrong: a skip over it landed in the middle of its pixels, and `FitsWriter` reserved and expected the wrong number of
 bytes for it. `FitsUtil.AddPadding(long)` is new beside the `int` one.
-
-**An image of 2 GB or more is read whole, and the part after it is found** (#17). `Fits.ReadHDU` counted the pixels in an `int`
-too: the data's `Size` came out wrong and the skip over the pixels wrapped, so the next part was looked for inside the image.
-The pixels' size is a `long` for every kind of data now (the `protected internal` field `Data.dataSize` with it). So it is for the
-ASCII table's skip and padding, the random groups' size and an undefined extension's size (its bytes are no longer allocated
-before a seekable stream skips them). `ImageTiler` finds the pixels of such an image at a `long` offset (`GetOffsetLong`,
-and `FillFileData` takes a `long`), so a tile past 2 GB is fetched from the right place. `FillFileData` is
-`protected internal virtual`, so a class outside the library that overrides it with `int delta` no longer compiles or loads
-(as `Data.dataSize` above). What is still limited to 2 GB: reading the pixels into ONE array (`DataArray`) and `ImageData.Read` on a
-stream that cannot seek. `ReadHDU` on a seekable stream measures and skips such an image and `Tiler.GetTile` fetches its tiles;
-a whole-array read of more than 2 GB throws `IOException` now instead of reading a wrapped count of bytes. An undefined
-extension over 2 GB is skipped, not kept, on a stream that cannot seek.
-
-**A little junk after the last part of a gzipped file is let pass**, as in a plain file. To tell up to 64 KB of junk from a
-broken file, `Fits.Read` asked the stream how much was left, which a gzipped stream cannot say, so it threw
-`NotSupportedException`. Such a stream is read on to its end now, at most 64 KB.
 
 ## 7.0
 
