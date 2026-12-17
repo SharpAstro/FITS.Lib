@@ -217,7 +217,7 @@ namespace nom.tam.fits
                     var temp_Int64 =
                         //temp_BinaryReader = str;
                         str.Position; //temp_BinaryReader.BaseStream.Position;
-                    temp_Int64 = str.Seek(nRows * rowLen) - temp_Int64;//temp_BinaryReader.BaseStream.Seek(nRows * rowLen, SeekOrigin.Current) - temp_Int64;
+                    temp_Int64 = str.Seek((long)nRows * rowLen) - temp_Int64;//temp_BinaryReader.BaseStream.Seek(nRows * rowLen, SeekOrigin.Current) - temp_Int64;
                     int generatedAux = (int)temp_Int64;
                 }
                 catch (IOException e)
@@ -243,7 +243,7 @@ namespace nom.tam.fits
                 var temp_Int65 =
                     //temp_BinaryReader2 = str;
                     str.Position; //temp_BinaryReader2.BaseStream.Position;
-                temp_Int65 = str.Seek(FitsUtil.Padding(nRows * rowLen)) - temp_Int65;
+                temp_Int65 = str.Seek(FitsUtil.Padding((long)nRows * rowLen)) - temp_Int65;
                 //temp_BinaryReader2.BaseStream.Seek(FitsUtil.padding(nRows * rowLen), SeekOrigin.Current) - temp_Int65;
                 int generatedAux2 = (int)temp_Int65;
             }
