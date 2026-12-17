@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.IO;
+using System.Linq;
 using System.IO.Compression;
 using NUnit.Framework;
 using nom.tam.util;
@@ -630,12 +631,47 @@ namespace nom.tam.fits
             Assert.That(new UndefinedData(header).TrueSize, Is.EqualTo(3_000_000_000L));
         }
 
-        /// <summary>The offset of a pixel past 2 GB of a large image does not wrap.</summary>
+        /// <summary>
+        /// The pixels of the last row of an image of 4.8 GB are fetched from the right place by the tiler: the offset of a tile past
+        /// 2 GB is a long (with the int offset back, the tile reads from the wrapped offset and comes out as zeros).
+        /// The other half, <c>DataArray</c> of such an image, cannot be a unit test: it allocates the 4.8 GB array, and
+        /// <see cref="HoledStream"/> reads byte by byte. It is refused with an <see cref="IOException"/> by
+        /// <c>ReadRectangularArray</c> instead, which is tested below.
+        /// </summary>
         [Test]
-        public void TheOffsetOfARowPastTwoGigabytesDoesNotWrap()
+        public void TheLastRowOfAnImageOverTwoGigabytesIsFetchedByTheTiler()
         {
-            long offset = nom.tam.image.ImageTiler.GetOffsetLong(new[] { 30_000, 40_000 }, new[] { 20_000, 0 }) * 4;
-            Assert.That(offset, Is.EqualTo(3_200_000_000L));
+            float[] row = new float[40_000];
+            for (int k = 0; k < row.Length; k++)
+            {
+                row[k] = k + 0.5f;
+            }
+            using var rowBytes = new MemoryStream();
+            using (var o = new BufferedDataStream(rowBytes))
+            {
+                o.Write(row);
+                o.Flush();
+            }
+            // The last row, the 960 bytes that fill the data up to a block, then the part after it.
+            byte[] end = rowBytes.ToArray().Concat(new byte[960]).Concat(TheSmallPartAfterIt()).ToArray();
+            var fits = new Fits(new HoledStream(HeaderOfABigImage(), 4_800_000_000L - 160_000L, end), compressed: false);
+
+            var hdu = (ImageHDU)fits.ReadHDU();
+            var tile = (float[])hdu.Tiler.GetTile(new[] { 29_999, 0 }, new[] { 1, 40_000 });
+
+            Assert.That(tile, Is.EqualTo(row));
+        }
+
+        /// <summary>
+        /// The bytes of a whole array are counted in a long and refused past an int: 1,200,000,000 floats are 4,800,000,000 bytes,
+        /// which wrapped to 505,032,704, so about 505 MB were read and the rest stayed zero. The seam of the real path, as a
+        /// 4.8 GB array cannot be made in a test.
+        /// </summary>
+        [Test]
+        public void TheBytesOfAnArrayOverTwoGigabytesAreRefusedNotWrapped()
+        {
+            Assert.Throws<IOException>(() => BufferedDataStream.WholeArrayBytes(1_200_000_000L, 4));
+            Assert.That(BufferedDataStream.WholeArrayBytes(500_000_000L, 4), Is.EqualTo(2_000_000_000));
         }
 
         /// <summary>
