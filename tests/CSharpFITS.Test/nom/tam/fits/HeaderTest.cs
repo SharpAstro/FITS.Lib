@@ -676,6 +676,17 @@ namespace nom.tam.fits
         }
 
         /// <summary>
+        /// The whole-image guard counts one channel, the innermost array, as a 3D+ image is read channel by channel.
+        /// </summary>
+        [Test]
+        public void TheImageGuardCountsOneChannelNotTheWholeCube()
+        {
+            Assert.DoesNotThrow(() => nom.tam.image.ImageTiler.CheckChannelFitsAnArray(new[] { 3, 30000, 30000 }, typeof(byte)));
+            Assert.Throws<IOException>(() => nom.tam.image.ImageTiler.CheckChannelFitsAnArray(new[] { 30000, 40000 }, typeof(float)));
+            Assert.Throws<IOException>(() => nom.tam.image.ImageTiler.CheckChannelFitsAnArray(new[] { 600_000_000 }, typeof(float)));
+        }
+
+        /// <summary>
         /// What <see cref="Fits.Read"/> does with a file whose LAST header is cut: it throws, as the Java original
         /// does and as a cut data block does, and does not pass it off as junk after the last HDU (that tolerance is
         /// for bytes that are no header at all). The HDUs before the cut have been read and stay reachable.

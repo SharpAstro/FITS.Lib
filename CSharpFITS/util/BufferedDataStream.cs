@@ -270,7 +270,7 @@ namespace nom.tam.util
             return (int)bytes;
         }
 
-        private static int ElementSizeOf(Type elementType) =>
+        internal static int ElementSizeOf(Type elementType) =>
             elementType == typeof(byte) || elementType == typeof(sbyte) ? 1 :
             elementType == typeof(short) ? 2 :
             elementType == typeof(long) || elementType == typeof(double) ? 8 : 4;
