@@ -250,6 +250,49 @@ namespace nom.tam.fits
             Assert.That(writer.DataBytesWritten, Is.EqualTo(4L * Columns * Rows));
         }
 
+        /// <summary>
+        /// A band or piece of a few samples makes <see cref="FitsWriter.Write{T}"/> and <see cref="FitsWriter.WriteInPlace{T}"/>
+        /// loop on the rest of the span, so the second and later band and piece run on a small image: the bytes must equal those
+        /// of a default writer, which writes the whole span in one band. Bands of 8, 16 and 24 bytes and pieces of 8, 40 and 72
+        /// bytes put a boundary inside the data for every sample size (the image is 37 x 23 samples).
+        /// </summary>
+        [Test]
+        public void BandsAndPiecesWriteTheBytesOfOneWholeWrite(
+            [Values(8, 16, 24)] int bandBytes, [Values(8, 40, 72)] int pieceBytes)
+        {
+            AssertBandsAndPieces(Fill<byte>((y, x) => (byte)((y * 7) + x)), 8, bandBytes, pieceBytes);
+            AssertBandsAndPieces(Fill<short>((y, x) => (short)((y * 1301) - (x * 977))), 16, bandBytes, pieceBytes);
+            AssertBandsAndPieces(Fill<int>((y, x) => (y * 1_000_003) - (x * 77_777)), 32, bandBytes, pieceBytes);
+            AssertBandsAndPieces(Fill<long>((y, x) => ((long)y << 40) - (x * 123_456_789L)), 64, bandBytes, pieceBytes);
+            AssertBandsAndPieces(Fill<float>((y, x) => (y * 0.37f) - (x * 11.5f)), -32, bandBytes, pieceBytes);
+            AssertBandsAndPieces(Fill<double>((y, x) => (y * 1e-7) - (x * 3.25)), -64, bandBytes, pieceBytes);
+        }
+
+        private static void AssertBandsAndPieces<T>(T[,] image, int bitpix, int bandBytes, int pieceBytes) where T : unmanaged
+        {
+            var expected = WriteNewPath(FitsWriter.ImageHeader(bitpix, Width, Height), w => w.Write<T>(Flat(image)));
+
+            var banded = new MemoryStream();
+            using (var writer = new FitsWriter(banded, true, bandBytes, pieceBytes))
+            {
+                writer.WriteHeader(FitsWriter.ImageHeader(bitpix, Width, Height));
+                writer.Write<T>(Flat(image));
+                writer.Finish();
+            }
+
+            Assert.That(banded.ToArray(), Is.EqualTo(expected), $"Write, BITPIX {bitpix}, band {bandBytes}");
+
+            var pieced = new MemoryStream();
+            using (var writer = new FitsWriter(pieced, true, bandBytes, pieceBytes))
+            {
+                writer.WriteHeader(FitsWriter.ImageHeader(bitpix, Width, Height));
+                writer.WriteInPlace<T>(Flat(image).ToArray());
+                writer.Finish();
+            }
+
+            Assert.That(pieced.ToArray(), Is.EqualTo(expected), $"WriteInPlace, BITPIX {bitpix}, piece {pieceBytes}");
+        }
+
         private static T[,] Fill<T>(Func<int, int, T> value)
         {
             var image = new T[Height, Width];
