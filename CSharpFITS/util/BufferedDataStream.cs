@@ -45,7 +45,11 @@ namespace nom.tam.util
         {
             _rawStream = s;
             _s = bufLength < 0 ? new BufferedStream(s) : new BufferedStream(s, bufLength);
-            _in = new BinaryReader(_s);
+            // A BinaryReader throws for a stream that cannot read, so a write-only stream gets none, as a read-only one gets no writer.
+            if (_s.CanRead)
+            {
+                _in = new BinaryReader(_s);
+            }
             if (_s.CanWrite)
             {
                 _out = new BinaryWriter(_s);
@@ -96,18 +100,18 @@ namespace nom.tam.util
         #region Read Methods
         public override bool ReadBoolean()
         {
-            return _in.ReadBoolean();
+            return Reader.ReadBoolean();
         }
 
         //public override byte ReadByte()
         public override int ReadByte()
         {
-            return _in.ReadByte();
+            return Reader.ReadByte();
         }
 
         public override sbyte ReadSByte()
         {
-            return _in.ReadSByte();
+            return Reader.ReadSByte();
         }
 
         public override char ReadChar()
@@ -1270,7 +1274,7 @@ namespace nom.tam.util
         /// </summary>
         public override void Close()
         {
-            _in.Close();
+            _in?.Close();
             _out?.Close();
             _s.Close();
             _outBuf = Array.Empty<byte>();
@@ -1282,6 +1286,7 @@ namespace nom.tam.util
         protected Stream _rawStream;
         protected Stream _s;
         protected BinaryReader _in;
+        private BinaryReader Reader => _in ?? throw new NotSupportedException("The stream cannot be read.");
         protected BinaryWriter _out;
         protected byte[] _outBuf;
         protected byte[] _garbageBuf;

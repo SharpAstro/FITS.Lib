@@ -17,7 +17,8 @@ more. A whole-array read that ends early now throws `EndOfStreamException` for s
 The refusals of 7.2 are gone with the guard behind them. The count of bytes `ReadArray` returns is an `int` and stops at
 `int.MaxValue` for an array of 2 GB or more.
 `ImageData(Object)` sizes its data in a `long` (`ArrayFuncs.ComputeLSize`; `ComputeSize` throws `OverflowException` past 2 GB instead of wrapping), so the
-write through `Fits.Write` of such an image has the right size, padding and header, as a test of a 2.4 GB cube shows.
+write through `Fits.Write` of such an image has the right size, padding and header (the sizing is covered by a test of a 2.4 GB cube at the `ImageData` level). `BasicHDU.Size` sums in a long too.
+`Fits.Write` to a stream that cannot read (a pipe, a write-only file) no longer throws: `BufferedDataStream` makes its `BinaryReader` only for a readable stream.
 
 ## 7.2
 

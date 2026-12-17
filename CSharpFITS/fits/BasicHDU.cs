@@ -57,15 +57,15 @@
         {
             get
             {
-                int size = 0;
+                long size = 0;
 
                 if (myHeader != null)
                 {
-                    size = (int)(size + myHeader.Size);
+                    size += myHeader.Size;
                 }
                 if (myData != null)
                 {
-                    size = (int)(size + myData.Size);
+                    size += myData.Size;
                 }
                 return size;
             }
