@@ -5,6 +5,18 @@ Newest first. The version is set in one place, `VersionMajorMinor` in
 
 Releases before 5.0 predate this file; `git log` is their record.
 
+## 7.3
+
+**A channel of 2 GB or more is read and written whole** (#17). 7.2 found such an image and fetched its tiles, but refused to
+read its pixels into one array (`DataArray`, `ImageTiler.CompleteImage`, `ImageData.Read` on a stream that cannot seek) or to
+write one, as the copy counted its bytes in an `int`. The bytes are counted in a `long` now and copied in pieces of at most
+1 GB, on net10.0 and on netstandard2.0 alike, so a 30,000 x 40,000 float image (4.8 GB) is read and written as any other; it
+needs the memory for its array, and a machine without it gets an `OutOfMemoryException`, as for any other allocation. A
+one-axis array of pixels longer than a piece takes the same path; it was read as nothing and not written at all at 2 GB or
+more. A whole-array read that ends early now throws `EndOfStreamException` for such an array, as it did for a rectangular one.
+The refusals of 7.2 are gone with the guard behind them. The count of bytes `ReadArray` returns is an `int` and stops at
+`int.MaxValue` for an array of 2 GB or more.
+
 ## 7.2
 
 **An image of 2 GB or more is read whole, and the part after it is found** (#17). `Fits.ReadHDU` counted the pixels in an `int`

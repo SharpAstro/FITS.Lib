@@ -14,10 +14,11 @@ namespace nom.tam.util
     using System;
     using System.Collections;
     using System.IO;
+    using System.Runtime.InteropServices;
 #if !NETSTANDARD2_0
     using System.Buffers;
     using System.Buffers.Binary;
-    using System.Runtime.InteropServices;
+    using System.Runtime.CompilerServices;
 #endif
 
     /// <summary>
@@ -203,7 +204,13 @@ namespace nom.tam.util
             {
                 // This is a one-d array.  Process it using our special functions.
                 Type t = o.GetType().GetElementType();
-                if (typeof(bool).Equals(t))
+                // A one-d array of pixels of more than a piece is read in pieces, as a rectangular one is: the functions
+                // below count its bytes in an int, so one of 2 GB or more was read as nothing (FITS.Lib#17).
+                if (IsPixelType(t) && ((Array)o).LongLength * ElementSizeOf(t) > PieceBytes)
+                {
+                    ReadRectangularArray((Array)o);
+                }
+                else if (typeof(bool).Equals(t))
                 {
                     primitiveArrayCount += Read((bool[])o, 0, ((bool[])o).Length);
                 }
@@ -248,145 +255,167 @@ namespace nom.tam.util
             return primitiveArrayCount;
         }
 
-        /// <summary>The bytes of a whole array, or an IOException when they do not fit an int (a read of them would count a wrapped number).</summary>
-        internal static int WholeArrayBytes(long length, int elementSize)
-        {
-            long bytes = length * elementSize;
-            if (bytes > int.MaxValue)
-            {
-                throw new IOException($"An array of {bytes} bytes cannot be read whole: more than 2 GB (use the tiler to read it in parts).");
-            }
-            return (int)bytes;
-        }
-
-        /// <summary>The bytes of a whole array to be written, or an IOException when they do not fit an int.</summary>
-        internal static int WholeArrayBytesToWrite(long length, int elementSize)
-        {
-            long bytes = length * elementSize;
-            if (bytes > int.MaxValue)
-            {
-                throw new IOException($"An array of {bytes} bytes cannot be written whole: more than 2 GB.");
-            }
-            return (int)bytes;
-        }
-
         internal static int ElementSizeOf(Type elementType) =>
             elementType == typeof(byte) || elementType == typeof(sbyte) ? 1 :
             elementType == typeof(short) ? 2 :
             elementType == typeof(long) || elementType == typeof(double) ? 8 : 4;
 
+        /// <summary>The element types a FITS image's pixels come in, which a rectangular array is read and written as.</summary>
+        private static bool IsPixelType(Type elementType) =>
+            elementType == typeof(byte) || elementType == typeof(sbyte) || elementType == typeof(short) || elementType == typeof(int)
+            || elementType == typeof(long) || elementType == typeof(float) || elementType == typeof(double);
+
         /// <summary>
-        /// Reads a rectangular (multi-dimensional) array.
+        /// The most bytes of a whole array that are read or written in one piece. A span and a copy count their length in an
+        /// int, so an array of 2 GB or more (one channel of a big image) goes in pieces of this size. 1 GB is a multiple of
+        /// every element size, so no element is split between two pieces.
+        /// </summary>
+        internal const int WholeArrayPieceBytes = 1 << 30;
+
+        private int _pieceBytes = WholeArrayPieceBytes;
+
+        /// <summary>
+        /// The piece size of a whole-array read or write, <see cref="WholeArrayPieceBytes"/>. Smaller only in a test, to make a
+        /// small array go in several pieces; a positive multiple of 8, so no element is split.
+        /// </summary>
+        internal int PieceBytes
+        {
+            get => _pieceBytes;
+            set => _pieceBytes = value > 0 && value % 8 == 0
+                ? value
+                : throw new ArgumentOutOfRangeException(nameof(value), value, "A piece is a positive multiple of 8 bytes, so no element is split.");
+        }
+
+        /// <summary>Adds a whole array's bytes to the count of bytes read, an int, which stops at int.MaxValue for an array of 2 GB or more.</summary>
+        private void CountArrayBytes(long bytes) => primitiveArrayCount = (int)Math.Min(int.MaxValue, primitiveArrayCount + bytes);
+
+        /// <summary>
+        /// Reads a rectangular (multi-dimensional) array whole, in pieces of at most <see cref="PieceBytes"/>, so one channel of
+        /// 2 GB or more is read as well (FITS.Lib#17: its byte count wrapped and only part of it was read, then 7.2 refused it).
         /// On .NET 10+: reads directly into the array's contiguous memory with SIMD endian swap (zero-copy).
-        /// On netstandard2.0: reads into a flat temp buffer then BlockCopies into the array.
+        /// On netstandard2.0: reads each piece into a buffer, swaps it, then copies it into the pinned array.
         /// </summary>
         private void ReadRectangularArray(Array array)
         {
             Type elementType = array.GetType().GetElementType();
+            if (!IsPixelType(elementType))
+            {
+                throw new IOException($"Rectangular array read not supported for element type: {elementType.FullName}");
+            }
+            int elementSize = ElementSizeOf(elementType);
             // LongLength: Length throws OverflowException for an array of more than int.MaxValue elements.
-            long wholeLength = array.LongLength;
-            int totalLength = wholeLength > int.MaxValue ? throw new IOException($"An array of {wholeLength} elements cannot be read whole: more than 2 GB (use the tiler to read it in parts).") : (int)wholeLength;
-            // Before the #if: the netstandard2.0 build counts bytes in an int as well, and wrapped.
-            int totalBytes = WholeArrayBytes(totalLength, ElementSizeOf(elementType));
+            long totalBytes = array.LongLength * elementSize;
 
 #if !NETSTANDARD2_0
-            // Zero-copy path: get a Span over the rectangular array's contiguous memory
-            // and read + endian-swap directly in place.
-            // Use the raw (unbuffered) stream for large reads to avoid BufferedStream overhead.
+            // Zero-copy path: a span over each piece of the rectangular array's contiguous memory, read and endian-swapped
+            // in place. Use the raw (unbuffered) stream for large reads to avoid BufferedStream overhead.
             try
             {
-                Span<byte> bytes = MemoryMarshal.CreateSpan(
-                    ref MemoryMarshal.GetArrayDataReference(array), totalBytes);
-
-                // For large reads, bypass BufferedStream and read directly from the underlying stream
-                if (_rawStream.CanSeek && totalBytes > 131072)
+                bool raw = _rawStream.CanSeek && totalBytes > 131072;
+                if (raw)
                 {
                     // Sync raw stream position with BufferedStream position, then read directly
                     _rawStream.Seek(_s.Position, SeekOrigin.Begin);
-                    _rawStream.ReadExactly(bytes);
+                }
+
+                ref byte start = ref MemoryMarshal.GetArrayDataReference(array);
+                for (long offset = 0; offset < totalBytes; offset += PieceBytes)
+                {
+                    Span<byte> piece = MemoryMarshal.CreateSpan(
+                        ref Unsafe.AddByteOffset(ref start, (nint)offset), (int)Math.Min(PieceBytes, totalBytes - offset));
+                    if (raw)
+                    {
+                        _rawStream.ReadExactly(piece);
+                    }
+                    else
+                    {
+                        _s.ReadExactly(piece);
+                    }
+                    SwapInPlace(piece, elementSize);
+                }
+
+                if (raw)
+                {
                     // Resync BufferedStream to the new position
                     _s.Seek(_rawStream.Position, SeekOrigin.Begin);
                 }
-                else
-                {
-                    _s.ReadExactly(bytes);
-                }
 
-                // SIMD endian swap in place
-                if (typeof(float).Equals(elementType) || typeof(int).Equals(elementType))
-                {
-                    BinaryPrimitives.ReverseEndianness(
-                        MemoryMarshal.Cast<byte, int>(bytes),
-                        MemoryMarshal.Cast<byte, int>(bytes));
-                }
-                else if (typeof(double).Equals(elementType) || typeof(long).Equals(elementType))
-                {
-                    BinaryPrimitives.ReverseEndianness(
-                        MemoryMarshal.Cast<byte, long>(bytes),
-                        MemoryMarshal.Cast<byte, long>(bytes));
-                }
-                else if (typeof(short).Equals(elementType))
-                {
-                    BinaryPrimitives.ReverseEndianness(
-                        MemoryMarshal.Cast<byte, short>(bytes),
-                        MemoryMarshal.Cast<byte, short>(bytes));
-                }
-                // byte: no endian swap needed
-
-                primitiveArrayCount += totalBytes;
+                CountArrayBytes(totalBytes);
             }
             catch (IOException) { throw; }
             catch (Exception) { /* swallow like the 1D Read methods do */ }
 #else
-            // netstandard2.0 fallback: read into flat buffer, then BlockCopy into rectangular array
-            if (typeof(float).Equals(elementType))
+            // netstandard2.0: no span over the array, so each piece is read into a buffer, swapped there and copied into
+            // the pinned array at its offset.
+            int bufferBytes = (int)Math.Min(Math.Min(PieceBytes, NetStandardCopyBytes), Math.Max(totalBytes, 1));
+            byte[] buffer = new byte[bufferBytes];
+            GCHandle pinned = GCHandle.Alloc(array, GCHandleType.Pinned);
+            try
             {
-                float[] flat = new float[totalLength];
-                primitiveArrayCount += Read(flat, 0, totalLength);
-                Buffer.BlockCopy(flat, 0, array, 0, totalLength * sizeof(float));
+                long start = pinned.AddrOfPinnedObject().ToInt64();
+                for (long offset = 0; offset < totalBytes; offset += bufferBytes)
+                {
+                    int count = (int)Math.Min(bufferBytes, totalBytes - offset);
+                    ReadFully(buffer, count);
+                    SwapInPlace(buffer, count, elementSize);
+                    Marshal.Copy(buffer, 0, new IntPtr(start + offset), count);
+                }
+                CountArrayBytes(totalBytes);
             }
-            else if (typeof(double).Equals(elementType))
+            finally
             {
-                double[] flat = new double[totalLength];
-                primitiveArrayCount += Read(flat, 0, totalLength);
-                Buffer.BlockCopy(flat, 0, array, 0, totalLength * sizeof(double));
-            }
-            else if (typeof(int).Equals(elementType))
-            {
-                int[] flat = new int[totalLength];
-                primitiveArrayCount += Read(flat, 0, totalLength);
-                Buffer.BlockCopy(flat, 0, array, 0, totalLength * sizeof(int));
-            }
-            else if (typeof(short).Equals(elementType))
-            {
-                short[] flat = new short[totalLength];
-                primitiveArrayCount += Read(flat, 0, totalLength);
-                Buffer.BlockCopy(flat, 0, array, 0, totalLength * sizeof(short));
-            }
-            else if (typeof(long).Equals(elementType))
-            {
-                long[] flat = new long[totalLength];
-                primitiveArrayCount += Read(flat, 0, totalLength);
-                Buffer.BlockCopy(flat, 0, array, 0, totalLength * sizeof(long));
-            }
-            else if (typeof(byte).Equals(elementType))
-            {
-                byte[] flat = new byte[totalLength];
-                primitiveArrayCount += Read(flat, 0, totalLength);
-                Buffer.BlockCopy(flat, 0, array, 0, totalLength);
-            }
-            else if (typeof(sbyte).Equals(elementType))
-            {
-                sbyte[] flat = new sbyte[totalLength];
-                primitiveArrayCount += Read(flat, 0, totalLength);
-                Buffer.BlockCopy(flat, 0, array, 0, totalLength);
-            }
-            else
-            {
-                throw new IOException($"Rectangular array read not supported for element type: {elementType.FullName}");
+                pinned.Free();
             }
 #endif
         }
+
+#if !NETSTANDARD2_0
+        /// <summary>Turns each element of a piece from the file's big-endian order to the machine's, or back (a byte needs none).</summary>
+        private static void SwapInPlace(Span<byte> piece, int elementSize)
+        {
+            switch (elementSize)
+            {
+                case 2:
+                    BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<byte, short>(piece), MemoryMarshal.Cast<byte, short>(piece));
+                    break;
+                case 4:
+                    BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<byte, int>(piece), MemoryMarshal.Cast<byte, int>(piece));
+                    break;
+                case 8:
+                    BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<byte, long>(piece), MemoryMarshal.Cast<byte, long>(piece));
+                    break;
+            }
+        }
+#else
+        /// <summary>The buffer a piece is copied through on netstandard2.0, which has no span over an array.</summary>
+        private const int NetStandardCopyBytes = 4 * 1024 * 1024;
+
+        /// <summary>Turns each element of the first <paramref name="count"/> bytes from big-endian order to the machine's, or back.</summary>
+        private static void SwapInPlace(byte[] buffer, int count, int elementSize)
+        {
+            if (elementSize > 1)
+            {
+                for (int b = 0; b < count; b += elementSize)
+                {
+                    Array.Reverse(buffer, b, elementSize);
+                }
+            }
+        }
+
+        /// <summary>Reads exactly <paramref name="count"/> bytes into the buffer, or throws at the end of the stream.</summary>
+        private void ReadFully(byte[] buffer, int count)
+        {
+            for (int got = 0; got < count;)
+            {
+                int n = _s.Read(buffer, got, count - got);
+                if (n <= 0)
+                {
+                    throw new EndOfStreamException($"The stream ended {count - got} bytes before the array did.");
+                }
+                got += n;
+            }
+        }
+#endif
 
         public override int Read(byte[] buf)
         {
@@ -812,7 +841,13 @@ namespace nom.tam.util
                 // This is a one-d array.  Process it using our special functions.
                 Type t = o.GetType().GetElementType();
 
-                if (typeof(bool).Equals(t))
+                // A one-d array of pixels of more than a piece is written in pieces, as a rectangular one is: the
+                // functions below count its bytes in an int, so one of 2 GB or more was not written (FITS.Lib#17).
+                if (IsPixelType(t) && ((Array)o).LongLength * ElementSizeOf(t) > PieceBytes)
+                {
+                    WriteRectangularArray((Array)o);
+                }
+                else if (typeof(bool).Equals(t))
                 {
                     Write((bool[])o, 0, ((bool[])o).Length);
                 }
@@ -860,152 +895,66 @@ namespace nom.tam.util
         }
 
         /// <summary>
-        /// Writes a rectangular (multi-dimensional) array.
-        /// On .NET 10+: endian-swaps and writes directly from the array's contiguous memory in chunks (zero-copy).
-        /// On netstandard2.0: flattens via BlockCopy then writes.
+        /// Writes a rectangular (multi-dimensional) array whole, in pieces, so one channel of 2 GB or more is written as well
+        /// (FITS.Lib#17: its byte count wrapped and only part of it was written, then 7.2 refused it). Each piece is copied
+        /// into a rented buffer, endian-swapped there and written, without a full-size temp allocation.
+        /// On netstandard2.0 the piece is copied out of the pinned array, which has no span there.
         /// </summary>
         private void WriteRectangularArray(Array array)
         {
             Type elementType = array.GetType().GetElementType();
+            if (!IsPixelType(elementType))
+            {
+                throw new IOException($"Rectangular array write not supported for element type: {elementType.FullName}");
+            }
+            int elementSize = ElementSizeOf(elementType);
             // LongLength: Length throws OverflowException for an array of more than int.MaxValue elements.
-            long wholeLength = array.LongLength;
-            int totalLength = wholeLength > int.MaxValue ? throw new IOException($"An array of {wholeLength} elements cannot be written whole: more than 2 GB.") : (int)wholeLength;
-            // Before the #if: the netstandard2.0 build counts bytes in an int as well, and wrapped.
-            WholeArrayBytesToWrite(totalLength, ElementSizeOf(elementType));
-
-#if !NETSTANDARD2_0
-            // Zero-copy chunked write: read from rectangular array memory, endian-swap into _outBuf, write
-            const int chunkElements = 1024 * 1024; // process ~4MB at a time (for 4-byte elements)
-
-            if (typeof(byte).Equals(elementType))
-            {
-                // No endian swap needed for bytes
-                Span<byte> src = MemoryMarshal.CreateSpan(
-                    ref MemoryMarshal.GetArrayDataReference(array), totalLength);
-                _s.Write(src);
-            }
-            else if (typeof(float).Equals(elementType) || typeof(int).Equals(elementType))
-            {
-                WriteRectangularChunked(array, totalLength, sizeof(int), chunkElements, 4);
-            }
-            else if (typeof(double).Equals(elementType) || typeof(long).Equals(elementType))
-            {
-                WriteRectangularChunked(array, totalLength, sizeof(long), chunkElements, 8);
-            }
-            else if (typeof(short).Equals(elementType))
-            {
-                WriteRectangularChunked(array, totalLength, sizeof(short), chunkElements, 2);
-            }
-            else
-            {
-                throw new IOException($"Rectangular array write not supported for element type: {elementType.FullName}");
-            }
-#else
-            if (typeof(float).Equals(elementType))
-            {
-                float[] flat = new float[totalLength];
-                Buffer.BlockCopy(array, 0, flat, 0, totalLength * sizeof(float));
-                Write(flat, 0, flat.Length);
-            }
-            else if (typeof(double).Equals(elementType))
-            {
-                double[] flat = new double[totalLength];
-                Buffer.BlockCopy(array, 0, flat, 0, totalLength * sizeof(double));
-                Write(flat, 0, flat.Length);
-            }
-            else if (typeof(int).Equals(elementType))
-            {
-                int[] flat = new int[totalLength];
-                Buffer.BlockCopy(array, 0, flat, 0, totalLength * sizeof(int));
-                Write(flat, 0, flat.Length);
-            }
-            else if (typeof(short).Equals(elementType))
-            {
-                short[] flat = new short[totalLength];
-                Buffer.BlockCopy(array, 0, flat, 0, totalLength * sizeof(short));
-                Write(flat, 0, flat.Length);
-            }
-            else if (typeof(long).Equals(elementType))
-            {
-                long[] flat = new long[totalLength];
-                Buffer.BlockCopy(array, 0, flat, 0, totalLength * sizeof(long));
-                Write(flat, 0, flat.Length);
-            }
-            else if (typeof(byte).Equals(elementType))
-            {
-                byte[] flat = new byte[totalLength];
-                Buffer.BlockCopy(array, 0, flat, 0, totalLength);
-                Write(flat, 0, flat.Length);
-            }
-            else if (typeof(sbyte).Equals(elementType))
-            {
-                sbyte[] flat = new sbyte[totalLength];
-                Buffer.BlockCopy(array, 0, flat, 0, totalLength);
-                Write(flat, 0, flat.Length);
-            }
-            else
-            {
-                throw new IOException($"Rectangular array write not supported for element type: {elementType.FullName}");
-            }
-#endif
-        }
-
-#if !NETSTANDARD2_0
-        /// <summary>
-        /// Writes a rectangular array in chunks with SIMD endian swap, avoiding a full-size temp allocation.
-        /// </summary>
-        /// <param name="swapSize">Element size for endian swap: 2 (short), 4 (int/float), or 8 (long/double).</param>
-        private void WriteRectangularChunked(Array array, int totalLength, int elementSize, int chunkElements, int swapSize)
-        {
-            int totalBytes = WholeArrayBytesToWrite(totalLength, elementSize);
-            Span<byte> src = MemoryMarshal.CreateSpan(
-                ref MemoryMarshal.GetArrayDataReference(array), totalBytes);
+            long totalBytes = array.LongLength * elementSize;
 
             // The swap buffer is RENTED, and no larger than the image. It used to grow `_outBuf`, a field
             // of the stream, but a stream is usually made for ONE write, so that was a chunk-sized byte[]
             // of large-object garbage per write (2 MB for a 16-bit image, 4 MB for 32-bit, 8 MB for
             // 64-bit), and a 2 MB buffer for a 100 x 100 image.
-            int chunkBytes = Math.Min(chunkElements * elementSize, totalBytes);
+            const int chunkElements = 1024 * 1024; // process ~4MB at a time (for 4-byte elements)
+            int chunkBytes = (int)Math.Min(Math.Min((long)chunkElements * elementSize, PieceBytes), Math.Max(totalBytes, 1));
+
+#if !NETSTANDARD2_0
+            ref byte start = ref MemoryMarshal.GetArrayDataReference(array);
             byte[] rented = ArrayPool<byte>.Shared.Rent(chunkBytes);
             try
             {
-                WriteSwappedChunks(src, totalBytes, chunkBytes, rented, swapSize);
+                for (long offset = 0; offset < totalBytes; offset += chunkBytes)
+                {
+                    int count = (int)Math.Min(chunkBytes, totalBytes - offset);
+                    MemoryMarshal.CreateSpan(ref Unsafe.AddByteOffset(ref start, (nint)offset), count).CopyTo(rented);
+                    SwapInPlace(rented.AsSpan(0, count), elementSize);
+                    _out.Write(rented, 0, count);
+                }
             }
             finally
             {
                 ArrayPool<byte>.Shared.Return(rented);
             }
-        }
-
-        private void WriteSwappedChunks(Span<byte> src, int totalBytes, int chunkBytes, byte[] buffer, int swapSize)
-        {
-            for (int byteOffset = 0; byteOffset < totalBytes; byteOffset += chunkBytes)
+#else
+            byte[] buffer = new byte[chunkBytes];
+            GCHandle pinned = GCHandle.Alloc(array, GCHandleType.Pinned);
+            try
             {
-                int remaining = Math.Min(chunkBytes, totalBytes - byteOffset);
-                src.Slice(byteOffset, remaining).CopyTo(buffer);
-                Span<byte> chunk = buffer.AsSpan(0, remaining);
-                switch (swapSize)
+                long start = pinned.AddrOfPinnedObject().ToInt64();
+                for (long offset = 0; offset < totalBytes; offset += chunkBytes)
                 {
-                    case 2:
-                        BinaryPrimitives.ReverseEndianness(
-                            MemoryMarshal.Cast<byte, short>(chunk),
-                            MemoryMarshal.Cast<byte, short>(chunk));
-                        break;
-                    case 4:
-                        BinaryPrimitives.ReverseEndianness(
-                            MemoryMarshal.Cast<byte, int>(chunk),
-                            MemoryMarshal.Cast<byte, int>(chunk));
-                        break;
-                    case 8:
-                        BinaryPrimitives.ReverseEndianness(
-                            MemoryMarshal.Cast<byte, long>(chunk),
-                            MemoryMarshal.Cast<byte, long>(chunk));
-                        break;
+                    int count = (int)Math.Min(chunkBytes, totalBytes - offset);
+                    Marshal.Copy(new IntPtr(start + offset), buffer, 0, count);
+                    SwapInPlace(buffer, count, elementSize);
+                    _out.Write(buffer, 0, count);
                 }
-                _out.Write(buffer, 0, remaining);
             }
-        }
+            finally
+            {
+                pinned.Free();
+            }
 #endif
+        }
 
         public override void Write(byte[] buf)
         {
