@@ -17,7 +17,10 @@ bytes for it. `FitsUtil.AddPadding(long)` is new beside the `int` one.
 
 **An image of 2 GB or more is read whole, and the part after it is found** (#17). `Fits.ReadHDU` counted the pixels in an `int`
 too: the data's `Size` came out wrong and the skip over the pixels wrapped, so the next part was looked for inside the image.
-The pixels' size is a `long` for every kind of data now (the `protected internal` field `Data.dataSize` with it).
+The pixels' size is a `long` for every kind of data now (the `protected internal` field `Data.dataSize` with it). So it is for the
+ASCII table's skip and padding, the random groups' size and an undefined extension's size (its bytes are no longer allocated
+before a seekable stream skips them). `ImageTiler` finds the pixels of such an image at a `long` offset (`GetOffsetLong`,
+and `FillFileData` takes a `long`), so a tile past 2 GB is fetched from the right place.
 
 **A little junk after the last part of a gzipped file is let pass**, as in a plain file. To tell up to 64 KB of junk from a
 broken file, `Fits.Read` asked the stream how much was left, which a gzipped stream cannot say, so it threw

@@ -595,6 +595,50 @@ namespace nom.tam.fits
         }
 
         /// <summary>
+        /// 64 KB or more of junk after the last HDU is no little junk: the read throws <see cref="FitsException"/>, in a gzipped
+        /// file too, where the stream cannot say how much is left and is read on, at most that far.
+        /// </summary>
+        [Test]
+        public void MoreThan64KbOfJunkAfterTheLastHduInAGzippedFileThrows()
+        {
+            byte[] whole = Cards(240, withEnd: true);
+            byte[] file = new byte[whole.Length + 70_000];
+            whole.CopyTo(file, 0);
+            Array.Fill(file, (byte)'x', whole.Length, 70_000);
+            var bytes = new MemoryStream();
+            using (var zip = new GZipStream(bytes, CompressionLevel.Fastest, leaveOpen: true))
+            {
+                zip.Write(file, 0, file.Length);
+            }
+
+            var fits = new Fits(new MemoryStream(bytes.ToArray(), false), compressed: true);
+            Assert.Throws<FitsException>(() => fits.Read());
+        }
+
+        /// <summary>An undefined extension of 2 GB or more is measured in a long, and its header allocates no bytes for it.</summary>
+        [Test]
+        public void AnUndefinedExtensionOverTwoGigabytesIsMeasuredInALong()
+        {
+            var header = new Header();
+            header.Xtension = "UNKNOWN";
+            header.Bitpix = 8;
+            header.Naxes = 1;
+            header.AddValue("NAXIS1", 3_000_000_000L, null);
+            header.AddValue("PCOUNT", 0, null);
+            header.AddValue("GCOUNT", 1, null);
+
+            Assert.That(new UndefinedData(header).TrueSize, Is.EqualTo(3_000_000_000L));
+        }
+
+        /// <summary>The offset of a pixel past 2 GB of a large image does not wrap.</summary>
+        [Test]
+        public void TheOffsetOfARowPastTwoGigabytesDoesNotWrap()
+        {
+            long offset = nom.tam.image.ImageTiler.GetOffsetLong(new[] { 30_000, 40_000 }, new[] { 20_000, 0 }) * 4;
+            Assert.That(offset, Is.EqualTo(3_200_000_000L));
+        }
+
+        /// <summary>
         /// What <see cref="Fits.Read"/> does with a file whose LAST header is cut: it throws, as the Java original
         /// does and as a cut data block does, and does not pass it off as junk after the last HDU (that tolerance is
         /// for bytes that are no header at all). The HDUs before the cut have been read and stay reachable.

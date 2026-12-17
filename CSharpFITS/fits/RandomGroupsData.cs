@@ -34,7 +34,7 @@ namespace nom.tam.fits
                 if (dataArray != null && dataArray.Length > 0)
                 {
                     //return (ArrayFuncs.ComputeSize(dataArray[0][0]) + ArrayFuncs.ComputeSize(dataArray[0][1])) * dataArray.Length;
-                    return (ArrayFuncs.ComputeSize(((Array)dataArray.GetValue(0)).GetValue(0)) +
+                    return (long)(ArrayFuncs.ComputeSize(((Array)dataArray.GetValue(0)).GetValue(0)) +
                             ArrayFuncs.ComputeSize(((Array)dataArray.GetValue(0)).GetValue(1))) * dataArray.Length;
                 }
                 else

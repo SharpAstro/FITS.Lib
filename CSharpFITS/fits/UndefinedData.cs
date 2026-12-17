@@ -39,9 +39,15 @@ namespace nom.tam.fits
                 {
                     try
                     {
+                        if (byteSize > MaxArrayLength)
+                        {
+                            return null; // too big for one array
+                        }
+                        var bytes = new byte[byteSize];
                         //FitsUtil.Reposition(input, fileOffset);
                         input.Seek(fileOffset, SeekOrigin.Begin);
-                        input.Read(data);
+                        input.Read(bytes);
+                        data = bytes;
                     }
                     catch (Exception)
                     {
@@ -58,6 +64,9 @@ namespace nom.tam.fits
         /// </summary>
         internal long byteSize;
 
+        /// <summary>The most bytes one array holds (Array.MaxLength, which netstandard2.0 lacks).</summary>
+        private const long MaxArrayLength = 0x7FFFFFC7;
+
         internal byte[] data;
 
         #region Constructors
@@ -68,19 +77,20 @@ namespace nom.tam.fits
         public UndefinedData(Header h)
         {
 
-            int size = 1;
+            // Worked out in long: an extension of 2 GB or more would wrap an int. The bytes are not allocated here, a
+            // seekable stream only skips them in Read; they are made when they are read (Read, DataArray).
+            long size = 1;
             for (int i = 0; i < h.GetIntValue("NAXIS"); i += 1)
             {
-                size *= h.GetIntValue($"NAXIS{(i + 1)}");
+                size *= h.GetLongValue($"NAXIS{(i + 1)}");
             }
-            size += h.GetIntValue("PCOUNT");
-            if (h.GetIntValue("GCOUNT") > 1)
+            size += h.GetLongValue("PCOUNT");
+            if (h.GetLongValue("GCOUNT") > 1)
             {
-                size *= h.GetIntValue("GCOUNT");
+                size *= h.GetLongValue("GCOUNT");
             }
             size *= Math.Abs(h.GetIntValue("BITPIX") / 8);
 
-            data = new byte[size];
             byteSize = size;
         }
 
@@ -143,6 +153,11 @@ namespace nom.tam.fits
             {
                 try
                 {
+                    if (byteSize > MaxArrayLength)
+                    {
+                        throw new FitsException($"Unknown data of {byteSize} bytes is too big to read from a stream that cannot seek");
+                    }
+                    data ??= new byte[byteSize];
                     i.Read(data);
                 }
                 catch (IOException e)
