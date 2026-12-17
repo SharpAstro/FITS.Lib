@@ -32,7 +32,7 @@ namespace nom.tam.fits
 	{
 		/// <summary>Get the size in bytes of the data 
 		/// </summary>
-		internal override int TrueSize => (int)byteSize;
+		internal override long TrueSize => byteSize;
 
 		/// <summary>Return the actual data.
 		/// Note that this may return a null when
@@ -394,8 +394,8 @@ namespace nom.tam.fits
 				try
 				{
 					double pos = i.Position;
-					//pos = i.Seek((int)byteSize) - pos;
-					i.Seek((int)byteSize);
+					// The whole size: an int wrapped at 2 GB, and the next part was looked for inside the image (#17).
+					i.Seek(byteSize);
 				}
 				catch (IOException e)
 				{

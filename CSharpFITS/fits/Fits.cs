@@ -675,16 +675,46 @@ namespace nom.tam.fits
                 }
                 catch (IOException e)
                 {
-                    if (NumberOfHDUs > 0)
-                    {
-                        var remaining = dataStr.Length - dataStr.Position;
-                        if (remaining < 65536)
-                            return; // some FITS writers seem to leave junk at the end of the file
-                    }
+                    if (NumberOfHDUs > 0 && IsShortJunk())
+                        return; // some FITS writers seem to leave junk at the end of the file
 
                     throw new FitsException($"IO error: {e.Message}", e);
                 }
             }
+        }
+
+        /// <summary>
+        /// Whether what failed to read after the last HDU is the little junk some writers leave: under 64 KB. A stream that
+        /// cannot say how much is left (a gzipped one, which threw <see cref="NotSupportedException"/> here, #17) is read on to
+        /// its end, at most that far; nothing after the junk could be read anyway.
+        /// </summary>
+        private bool IsShortJunk()
+        {
+            const int Tolerated = 65536;
+            if (dataStr.CanSeek)
+            {
+                return dataStr.Length - dataStr.Position < Tolerated;
+            }
+
+            var buffer = new byte[8192];
+            for (int left = Tolerated; left > 0;)
+            {
+                int read;
+                try
+                {
+                    read = dataStr.Read(buffer, 0, Math.Min(buffer.Length, left));
+                }
+                catch (EndOfStreamException)
+                {
+                    return true;
+                }
+                if (read <= 0)
+                {
+                    return true;
+                }
+                left -= read;
+            }
+            return false;
         }
 
         /// <summary>Return the number of HDUs in the Fits object.   If the

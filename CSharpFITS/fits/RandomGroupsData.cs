@@ -27,7 +27,7 @@ namespace nom.tam.fits
         #region Properties
         /// <summary>Get the size of the actual data element. 
         /// </summary>
-        internal override int TrueSize
+        internal override long TrueSize
         {
             get
             {

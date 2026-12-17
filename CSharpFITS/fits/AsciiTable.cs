@@ -75,7 +75,7 @@ namespace nom.tam.fits
         }
 
         /// <summary>Return the size of the data section</summary>
-        internal override int TrueSize => nRows * rowLen;
+        internal override long TrueSize => (long)nRows * rowLen;
 
         /// <summary>Get the number of rows in the table</summary>
         public virtual int NRows => nRows;
