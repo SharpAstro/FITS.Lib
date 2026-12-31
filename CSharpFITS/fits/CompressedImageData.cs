@@ -708,13 +708,13 @@ namespace nom.tam.fits
         /// both the gzip fallback and NOCOMPRESS store them.</summary>
         private unsafe void ReadRawValues(byte[] raw, int bitpix, int pixels)
         {
-#if !NETSTANDARD2_0
             int size = pixels * (Math.Abs(bitpix) / 8);
             if (raw.Length < size)
             {
                 throw new FitsException($"A tile of {pixels} pixels of BITPIX {bitpix} has {raw.Length} bytes, expected {size}");
             }
 
+#if !NETSTANDARD2_0
             var bytes = raw.AsSpan(0, size);
             switch (bitpix)
             {
