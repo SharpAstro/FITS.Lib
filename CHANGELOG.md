@@ -15,7 +15,8 @@ program is nearly as fast as one for SSE4.2 (`IlcInstructionSet` = `x86-64-v2`),
 **Tile-compressed images are decoded faster**, in every program. The `RICE_1` decoder has 64 bits of the tile at once where it had a byte, and counts the
 unary prefix by one instruction. The bytes of the gzipped kinds, the dithered values and the pixels on their way into the image go several at
 a time, and a pass over integer tiles whose result nobody used is gone. Every pixel is the same to the bit; the tests hold the new loops to the
-old ones. A `NOCOMPRESS` tile with too few bytes is refused with a `FitsException` now, not an `IndexOutOfRangeException`.
+old ones. A `NOCOMPRESS` tile with too few bytes is refused with a `FitsException` now, in the netstandard2.0 build too, not with an
+`IndexOutOfRangeException`.
 
 Images of 2048 x 2048 on an Intel i7-10700, the quickest run in ms, in published programs that took turns (`tools/ReleasedSpeed`):
 

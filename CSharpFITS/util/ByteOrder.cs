@@ -61,27 +61,9 @@ internal static class ByteOrder
 
         // Where the runtime itself takes 32 bytes or more at a time it is the faster one. It is as good as this for 16 bits in
         // any program, which it turns by shifting.
-        var done = 0;
-        if (sampleSize is 4 or 8 && Ssse3.IsSupported && !Vector256.IsHardwareAccelerated)
-        {
-            ref var from = ref MemoryMarshal.GetReference(source);
-            ref var to = ref MemoryMarshal.GetReference(destination);
-            var last = source.Length - Vector128<byte>.Count;
-            if (sampleSize == 4)
-            {
-                for (; done <= last; done += Vector128<byte>.Count)
-                {
-                    Reverse32(Vector128.LoadUnsafe(ref from, (nuint)done)).StoreUnsafe(ref to, (nuint)done);
-                }
-            }
-            else
-            {
-                for (; done <= last; done += Vector128<byte>.Count)
-                {
-                    Reverse64(Vector128.LoadUnsafe(ref from, (nuint)done)).StoreUnsafe(ref to, (nuint)done);
-                }
-            }
-        }
+        var done = sampleSize is 4 or 8 && Ssse3.IsSupported && !Vector256.IsHardwareAccelerated
+            ? ReverseSixteenAtATime(source, destination, sampleSize)
+            : 0;
 
         var rest = source[done..];
         var restTo = destination[done..];
@@ -102,6 +84,37 @@ internal static class ByteOrder
             default:
                 throw new ArgumentOutOfRangeException(nameof(sampleSize), sampleSize, "A sample is 1, 2, 4 or 8 bytes");
         }
+    }
+
+    /// <summary>Turns the 32-bit or 64-bit samples of every whole sixteen bytes of <paramref name="source"/> round.</summary>
+    /// <remarks>Apart from <see cref="Reverse(ReadOnlySpan{byte}, Span{byte}, int)"/> so that the tests reach it on every
+    /// processor: that one comes here only without AVX2, which the computers that run the tests have.</remarks>
+    /// <param name="source">Whole samples.</param>
+    /// <param name="destination">At least as long as <paramref name="source"/>; it may be the same memory.</param>
+    /// <param name="sampleSize">4 or 8.</param>
+    /// <returns>The bytes done. The fewer than sixteen after them are left to the caller.</returns>
+    internal static int ReverseSixteenAtATime(ReadOnlySpan<byte> source, Span<byte> destination, int sampleSize)
+    {
+        ref var from = ref MemoryMarshal.GetReference(source);
+        ref var to = ref MemoryMarshal.GetReference(destination);
+        var last = source.Length - Vector128<byte>.Count;
+        var done = 0;
+        if (sampleSize == 4)
+        {
+            for (; done <= last; done += Vector128<byte>.Count)
+            {
+                Reverse32(Vector128.LoadUnsafe(ref from, (nuint)done)).StoreUnsafe(ref to, (nuint)done);
+            }
+        }
+        else
+        {
+            for (; done <= last; done += Vector128<byte>.Count)
+            {
+                Reverse64(Vector128.LoadUnsafe(ref from, (nuint)done)).StoreUnsafe(ref to, (nuint)done);
+            }
+        }
+
+        return done;
     }
 }
 #endif

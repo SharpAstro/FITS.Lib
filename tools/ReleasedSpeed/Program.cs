@@ -95,14 +95,26 @@ static (Func<Func<ulong>> Run, IDisposable? Open) Written<T>(int bitpix) where T
     var values = new T[Side * Side];
     for (var i = 0; i < values.Length; i++) values[i] = T.CreateTruncating((i * 7919L) % 32749);
     var header = FitsWriter.ImageHeader(bitpix, Side, Side);
-    return (() =>
+    void WriteTo(Stream stream)
     {
-        using var writer = new FitsWriter(Stream.Null, leaveOpen: true);
+        using var writer = new FitsWriter(stream, leaveOpen: true);
         writer.WriteHeader(header);
         writer.Write<T>(values);
         writer.Finish();
-        var written = (ulong)writer.DataBytesWritten;
-        return () => written;
+    }
+
+    // The timed write keeps nothing, so what stands for the result is one more write, into memory.
+    ulong Kept()
+    {
+        using var kept = new MemoryStream();
+        WriteTo(kept);
+        return Of(kept.ToArray());
+    }
+
+    return (() =>
+    {
+        WriteTo(Stream.Null);
+        return Kept;
     }, null);
 }
 

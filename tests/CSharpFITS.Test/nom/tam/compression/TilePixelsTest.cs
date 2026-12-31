@@ -50,6 +50,26 @@ public class TilePixelsTest
         }
     }
 
+    // Reverse comes to this loop only without AVX2, so it is held here by itself.
+    [Test]
+    public void SamplesAreTurnedRoundSixteenBytesAtATime([Values(4, 8)] int size)
+    {
+        for (var count = 0; count < Longest; count++)
+        {
+            var bytes = Bytes(count * size);
+            var whole = bytes.Length & ~15;
+            byte[] turned = [.. bytes.Chunk(size).SelectMany(sample => sample.Reverse()).Take(whole)];
+
+            var copy = Enumerable.Repeat((byte)0xA5, bytes.Length + 20).ToArray();
+            Assert.That(ByteOrder.ReverseSixteenAtATime(bytes, copy, size), Is.EqualTo(whole), $"{count} samples");
+            Assert.That(copy, Is.EqualTo(turned.Concat(Enumerable.Repeat((byte)0xA5, copy.Length - whole))), $"{count} samples");
+
+            byte[] expected = [.. turned, .. bytes.Skip(whole)];
+            Assert.That(ByteOrder.ReverseSixteenAtATime(bytes, bytes, size), Is.EqualTo(whole), $"{count} samples, in place");
+            Assert.That(bytes, Is.EqualTo(expected), $"{count} samples, in place");
+        }
+    }
+
     [Test]
     public void SamplesThatDoNotFitAreRefused()
     {
