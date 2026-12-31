@@ -156,11 +156,16 @@ void Part(string name, Func<(Func<Func<ulong>> Run, IDisposable? Open)> prepare)
     }
 }
 
-// FNV-1a over whole words, enough to tell two results apart.
+// FNV-1a over whole words, enough to tell two results apart. A multiply by an odd number keeps a difference in the top bit of a word in the top bit, where a second
+// such difference cancels it (in floats, the signs of every other pixel), so each step folds the upper half into the lower one.
 static ulong Of(ReadOnlySpan<byte> bytes)
 {
     var hash = 14695981039346656037UL;
-    foreach (var word in MemoryMarshal.Cast<byte, ulong>(bytes)) hash = (hash ^ word) * 1099511628211UL;
+    foreach (var word in MemoryMarshal.Cast<byte, ulong>(bytes))
+    {
+        hash = (hash ^ word) * 1099511628211UL;
+        hash ^= hash >> 32;
+    }
     foreach (var b in bytes[(bytes.Length & ~7)..]) hash = (hash ^ b) * 1099511628211UL;
     return hash;
 }
