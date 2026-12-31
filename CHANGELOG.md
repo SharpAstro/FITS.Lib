@@ -8,17 +8,32 @@ Releases before 5.0 predate this file; `git log` is their record.
 ## 7.3
 
 **A published x64 program swaps bytes without a function call.** A program that is published ahead of time and says nothing about
-its processor is made for any x64 one, and the runtime's byte shuffle is then a function call for every sixteen bytes: a plane of 32-bit samples took several
-times as long to read or to write as in a program for SSE4.2, or in a build, which is why no test or benchmark showed it. The library asks
-the processor itself now (`ByteOrder`), so both kinds of program are about as fast. A program for SSE4.2 (`IlcInstructionSet` = `x86-64-v2`)
-is spared a check of the mask in each step as well.
+its processor is made for any x64 one, and the runtime's byte shuffle is then a function call for every sixteen bytes. No test or
+benchmark showed it, since a build is compiled for the processor at hand. The library asks the processor itself now (`ByteOrder`), so such a
+program is nearly as fast as one for SSE4.2 (`IlcInstructionSet` = `x86-64-v2`), which was so fast before.
 
-**Tile-compressed images are decoded faster.** `RICE_1`, which `fpack` writes unless told otherwise, takes about half the time: the decoder has 64 bits of
-the tile at once where it had a byte, and counts the unary prefix by one instruction. The bytes of the gzipped kinds, the dithered
-values and the pixels on their way into the image go several at a time, and a pass over integer tiles whose result nobody used is gone: `GZIP_1` and `GZIP_2` take
-a sixth to a third less, `PLIO_1` less than half (images of 2048 x 2048, published for Arm64). Every pixel is the same to the bit; the tests hold the new
-loops to the old ones. A `NOCOMPRESS` tile with too few bytes is refused with a `FitsException` now, not an `IndexOutOfRangeException`.
-`tools/ReleasedSpeed` is what it was measured with: it times the library in a published program.
+**Tile-compressed images are decoded faster**, in every program. The `RICE_1` decoder has 64 bits of the tile at once where it had a byte, and counts the
+unary prefix by one instruction. The bytes of the gzipped kinds, the dithered values and the pixels on their way into the image go several at
+a time, and a pass over integer tiles whose result nobody used is gone. Every pixel is the same to the bit; the tests hold the new loops to the
+old ones. A `NOCOMPRESS` tile with too few bytes is refused with a `FitsException` now, not an `IndexOutOfRangeException`.
+
+Images of 2048 x 2048 on an Intel i7-10700, the quickest run in ms, in published programs that took turns (`tools/ReleasedSpeed`):
+
+| | any x64, before | now | SSE4.2, before | now |
+| --- | ---: | ---: | ---: | ---: |
+| `FitsReader`, 16-bit unsigned | 10.4 | 2.5 | 2.3 | 2.1 |
+| `FitsReader`, 32-bit integers | 20.1 | 4.0 | 3.7 | 3.5 |
+| `FitsReader`, floats | 16.9 | 3.8 | 3.3 | 3.5 |
+| `FitsReader`, doubles | 8.9 | 7.2 | 8.8 | 6.4 |
+| `Fits`, floats | 17.7 | 4.7 | 4.0 | 4.0 |
+| `FitsWriter`, floats | 15.8 | 2.4 | 2.0 | 1.9 |
+| `RICE_1`, 16-bit integers | 46.4 | 29.0 | 45.7 | 28.4 |
+| `RICE_1`, dithered floats | 55.2 | 33.8 | 54.6 | 33.0 |
+| `GZIP_1`, 16-bit integers | 41.5 | 33.3 | 41.7 | 32.9 |
+| `GZIP_2`, 32-bit integers | 53.4 | 35.3 | 53.3 | 35.9 |
+| `PLIO_1`, a mask | 9.6 | 4.2 | 9.6 | 3.9 |
+
+Loops that did not change came out up to a tenth apart. On Arm64, where a swap always was one instruction, `RICE_1` takes 42 to 50% less.
 
 **A channel of 2 GB or more is read and written whole** (#17). 7.2 found such an image and fetched its tiles, but refused to
 read its pixels into one array (`DataArray`, `ImageTiler.CompleteImage`, `ImageData.Read` on a stream that cannot seek) or to

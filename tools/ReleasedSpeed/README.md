@@ -27,3 +27,5 @@ python tools/ReleasedSpeed/compare.py C:/temp/fits-speed/files any=C:/temp/fits-
 - **An x64 program on an Arm64 computer is translated while it runs.** It shows whether something is a call (several times as long), not what it costs. Take
   milliseconds from an x64 computer.
 - `--only "compressed rice"` runs the parts whose name holds those words, `--list` names all of them.
+- A publish that ends with "'vswhere.exe' is not recognized" wants `C:/Program Files (x86)/Microsoft Visual Studio/Installer` on the `PATH`: the setup script of
+  Visual Studio 18 calls it by its bare name, and its complaint ends up in front of the linker's path.
