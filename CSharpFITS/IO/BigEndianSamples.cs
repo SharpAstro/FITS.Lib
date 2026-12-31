@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using nom.tam.util;
 
 namespace nom.tam.fits.IO;
 
@@ -22,18 +23,12 @@ namespace nom.tam.fits.IO;
 /// <para><b>A float image with no scaling is copied bit for bit.</b> When BSCALE and BZERO are 1 and 0
 /// in single precision the swap is the whole conversion, so -0.0 stays negative and a NaN keeps its
 /// payload. Multiplying by one and adding zero would turn -0.0 into +0.0.</para>
-/// <para>Vector128 prologue plus scalar tail throughout: <c>Vector128.Shuffle</c> is one PSHUFB on
-/// x86 (SSSE3) and one TBL on ARM NEON per swap. The tail computes the same expression as the vector
+/// <para>Vector128 prologue plus scalar tail throughout: a swap (<see cref="ByteOrder"/>) is one PSHUFB on
+/// x86 (SSSE3) and one TBL on ARM NEON. The tail computes the same expression as the vector
 /// body, so where a sample falls relative to a vector boundary never changes its value.</para>
 /// </remarks>
 internal static class BigEndianSamples
 {
-    private static readonly Vector128<byte> Swap16Mask = Vector128.Create(
-        (byte)1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14);
-
-    private static readonly Vector128<byte> Swap32Mask = Vector128.Create(
-        (byte)3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
-
     /// <summary>Whether BITPIX names a sample type this decodes: 8, 16, 32, 64, -32 or -64.</summary>
     public static bool IsSupported(int bitpix) => bitpix is 8 or 16 or 32 or 64 or -32 or -64;
 
@@ -118,7 +113,7 @@ internal static class BigEndianSamples
             for (; i + Lanes <= destination.Length; i += Lanes)
             {
                 var bigEndian = Vector128.LoadUnsafe(ref src, (nuint)i);
-                var host = Vector128.Shuffle(bigEndian.AsByte(), Swap16Mask).AsInt16();
+                var host = ByteOrder.Reverse16(bigEndian.AsByte()).AsInt16();
                 var (low, high) = Vector128.Widen(host);
                 (Vector128.ConvertToSingle(low) * scaleV + zeroV).StoreUnsafe(ref dst, (nuint)i);
                 (Vector128.ConvertToSingle(high) * scaleV + zeroV).StoreUnsafe(ref dst, (nuint)(i + 4));
@@ -145,7 +140,7 @@ internal static class BigEndianSamples
             for (; i + Lanes <= destination.Length; i += Lanes)
             {
                 var bigEndian = Vector128.LoadUnsafe(ref src, (nuint)i);
-                var host = Vector128.Shuffle(bigEndian.AsByte(), Swap32Mask).AsInt32();
+                var host = ByteOrder.Reverse32(bigEndian.AsByte()).AsInt32();
                 (Vector128.ConvertToSingle(host) * scaleV + zeroV).StoreUnsafe(ref dst, (nuint)i);
             }
         }
@@ -158,7 +153,7 @@ internal static class BigEndianSamples
     }
 
     private static void SwapSingles(ReadOnlySpan<byte> source, Span<float> destination)
-        => BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<byte, int>(source), MemoryMarshal.Cast<float, int>(destination));
+        => ByteOrder.Reverse(source, MemoryMarshal.AsBytes(destination), sizeof(float));
 
     private static void FromSingle(ReadOnlySpan<byte> source, Span<float> destination, float zero, float scale)
     {
@@ -174,7 +169,7 @@ internal static class BigEndianSamples
             {
                 var bigEndian = Vector128.LoadUnsafe(ref src, (nuint)i);
                 // Float bits take the same 4-byte swap as ints, then are reinterpreted.
-                var host = Vector128.Shuffle(bigEndian.AsByte(), Swap32Mask).AsSingle();
+                var host = ByteOrder.Reverse32(bigEndian.AsByte()).AsSingle();
                 (host * scaleV + zeroV).StoreUnsafe(ref dst, (nuint)i);
             }
         }
@@ -197,7 +192,23 @@ internal static class BigEndianSamples
 
     private static void FromDouble(ReadOnlySpan<byte> source, Span<float> destination, double zero, double scale)
     {
-        for (var i = 0; i < destination.Length; i++)
+        var i = 0;
+        if (Vector128.IsHardwareAccelerated)
+        {
+            const int Lanes = 4;
+            var zeroV = Vector128.Create(zero);
+            var scaleV = Vector128.Create(scale);
+            ref var src = ref MemoryMarshal.GetReference(source);
+            ref var dst = ref MemoryMarshal.GetReference(destination);
+            for (; i + Lanes <= destination.Length; i += Lanes)
+            {
+                var low = ByteOrder.Reverse64(Vector128.LoadUnsafe(ref src, (nuint)i * 8)).AsDouble();
+                var high = ByteOrder.Reverse64(Vector128.LoadUnsafe(ref src, (nuint)i * 8 + 16)).AsDouble();
+                Vector128.Narrow(zeroV + scaleV * low, zeroV + scaleV * high).StoreUnsafe(ref dst, (nuint)i);
+            }
+        }
+
+        for (; i < destination.Length; i++)
         {
             var stored = BinaryPrimitives.ReadDoubleBigEndian(source.Slice(i * 8, 8));
             destination[i] = (float)(zero + scale * stored);

@@ -1,6 +1,7 @@
 namespace nom.tam.fits.compression
 {
     using System;
+    using System.Runtime.CompilerServices;
 
     /// <summary>
     /// Decoder for the <c>RICE_1</c> tile compression algorithm, the default of
@@ -23,6 +24,7 @@ namespace nom.tam.fits.compression
     /// </summary>
     internal static class RiceCodec
     {
+#if NETSTANDARD2_0
         /// <summary>Position of the highest set bit, i.e. the number of significant
         /// bits in a byte. cfitsio ships this as a literal 256-entry table; deriving
         /// it keeps the two in step by construction.</summary>
@@ -41,6 +43,51 @@ namespace nom.tam.fits.compression
                 t[i] = (byte)n;
             }
             return t;
+        }
+
+        private static int LeadingZeroCount(ulong bits)
+        {
+            if (bits == 0)
+            {
+                return 64;
+            }
+
+            int zeros = 0;
+            while (bits >> 56 == 0)
+            {
+                bits <<= 8;
+                zeros += 8;
+            }
+            return zeros + 8 - NonzeroCount[bits >> 56];
+        }
+#else
+        private static int LeadingZeroCount(ulong bits) => System.Numerics.BitOperations.LeadingZeroCount(bits);
+#endif
+
+        /// <summary>Tops the reservoir up to 56 bits or more, or to all that is left of the tile.</summary>
+        /// <param name="src">Buffer holding the compressed tile.</param>
+        /// <param name="p">The first byte that is not counted in <paramref name="held"/> yet.</param>
+        /// <param name="end">The end of the tile.</param>
+        /// <param name="bits">The tile's next bits from the highest down. Below the <paramref name="held"/> ones
+        /// there may be bits of the bytes at <paramref name="p"/>, which are the same when they are put there again.</param>
+        /// <param name="held">How many bits count.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void Fill(byte[] src, ref int p, int end, ref ulong bits, ref int held)
+        {
+#if !NETSTANDARD2_0
+            if (end - p >= 8)
+            {
+                bits |= System.Buffers.Binary.BinaryPrimitives.ReadUInt64BigEndian(src.AsSpan(p)) >> held;
+                p += (63 - held) >> 3;
+                held |= 56;
+                return;
+            }
+#endif
+            while (held <= 56 && p < end)
+            {
+                bits |= (ulong)src[p++] << (56 - held);
+                held += 8;
+            }
         }
 
         /// <summary>Decode one Rice-compressed tile.</summary>
@@ -90,27 +137,21 @@ namespace nom.tam.fits.compression
                 lastPix = (lastPix << 8) | src[p++];
             }
 
-            uint b = src[p++];  // bit buffer
-            int nBits = 8;      // number of bits remaining in b
+            // cfitsio holds the bits of one byte and goes back to the tile for each of the next. A reservoir of 64
+            // has the whole of nearly every pixel at once, and the unary prefix is counted by one instruction.
+            ulong bits = 0;
+            int held = 0;
 
             for (int i = 0; i < count; )
             {
                 // Read the fs value from the next fsBits bits.
-                nBits -= fsBits;
-                while (nBits < 0)
-                {
-                    if (p >= end) throw Truncated();
-                    b = (b << 8) | src[p++];
-                    nBits += 8;
-                }
-                int fs = (int)(b >> nBits) - 1;
-                b &= (1u << nBits) - 1;
+                Fill(src, ref p, end, ref bits, ref held);
+                if (held < fsBits) throw Truncated();
+                int fs = (int)(bits >> (64 - fsBits)) - 1;
+                bits <<= fsBits;
+                held -= fsBits;
 
-                int imax = i + blockSize;
-                if (imax > count)
-                {
-                    imax = count;
-                }
+                int imax = count - i < blockSize ? count : i + blockSize;
 
                 if (fs < 0)
                 {
@@ -125,25 +166,14 @@ namespace nom.tam.fits.compression
                     // High-entropy block: differences are stored directly, bBits wide.
                     for (; i < imax; i++)
                     {
-                        int k = bBits - nBits;
-                        uint diff = k >= 32 ? 0u : b << k;
-                        for (k -= 8; k >= 0; k -= 8)
+                        if (held < bBits)
                         {
-                            if (p >= end) throw Truncated();
-                            b = src[p++];
-                            diff |= b << k;
+                            Fill(src, ref p, end, ref bits, ref held);
+                            if (held < bBits) throw Truncated();
                         }
-                        if (nBits > 0)
-                        {
-                            if (p >= end) throw Truncated();
-                            b = src[p++];
-                            diff |= b >> (-k);
-                            b &= (1u << nBits) - 1;
-                        }
-                        else
-                        {
-                            b = 0;
-                        }
+                        uint diff = (uint)(bits >> (64 - bBits));
+                        bits <<= bBits;
+                        held -= bBits;
 
                         lastPix = Undo(diff, lastPix, mask);
                         dst[i] = (int)lastPix;
@@ -154,25 +184,35 @@ namespace nom.tam.fits.compression
                     // Normal case: unary-coded high bits, then fs low bits.
                     for (; i < imax; i++)
                     {
-                        while (b == 0)
+                        if (held < 32)
                         {
-                            if (p >= end) throw Truncated();
-                            nBits += 8;
-                            b = src[p++];
+                            Fill(src, ref p, end, ref bits, ref held);
                         }
-                        int nZero = nBits - NonzeroCount[b];
-                        nBits -= nZero + 1;
-                        b ^= 1u << nBits;               // flip the leading one-bit
 
-                        nBits -= fs;
-                        while (nBits < 0)
+                        int nZero = 0;
+                        int zeros = LeadingZeroCount(bits);
+                        while (zeros >= held)
                         {
-                            if (p >= end) throw Truncated();
-                            b = (b << 8) | src[p++];
-                            nBits += 8;
+                            // The prefix goes on past what is held.
+                            nZero += held;
+                            bits = 0;
+                            held = 0;
+                            Fill(src, ref p, end, ref bits, ref held);
+                            if (held == 0) throw Truncated();
+                            zeros = LeadingZeroCount(bits);
                         }
-                        uint diff = ((uint)nZero << fs) | (b >> nBits);
-                        b &= (1u << nBits) - 1;
+                        nZero += zeros;
+                        bits = bits << zeros << 1;      // and the one-bit that ends it: 64 at once would shift by none
+                        held -= zeros + 1;
+
+                        if (held < fs)
+                        {
+                            Fill(src, ref p, end, ref bits, ref held);
+                            if (held < fs) throw Truncated();
+                        }
+                        uint diff = ((uint)nZero << fs) | (uint)(bits >> 1 >> (63 - fs));
+                        bits <<= fs;
+                        held -= fs;
 
                         lastPix = Undo(diff, lastPix, mask);
                         dst[i] = (int)lastPix;
