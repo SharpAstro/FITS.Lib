@@ -3,7 +3,6 @@ namespace nom.tam.fits
 {
     using System;
     using System.Buffers;
-    using System.Buffers.Binary;
     using System.IO;
     using System.Runtime.CompilerServices;
     using System.Runtime.InteropServices;
@@ -403,21 +402,7 @@ namespace nom.tam.fits
                 return;
             }
 
-            switch (Unsafe.SizeOf<T>())
-            {
-                case 2:
-                    var shorts = MemoryMarshal.Cast<byte, short>(bytes);
-                    BinaryPrimitives.ReverseEndianness(shorts, shorts);
-                    break;
-                case 4:
-                    var ints = MemoryMarshal.Cast<byte, int>(bytes);
-                    BinaryPrimitives.ReverseEndianness(ints, ints);
-                    break;
-                case 8:
-                    var longs = MemoryMarshal.Cast<byte, long>(bytes);
-                    BinaryPrimitives.ReverseEndianness(longs, longs);
-                    break;
-            }
+            ByteOrder.Reverse(bytes, Unsafe.SizeOf<T>());
         }
 
         private static long PaddedLength(long bytes) => (bytes + BlockSize - 1) / BlockSize * BlockSize;

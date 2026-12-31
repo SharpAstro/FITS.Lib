@@ -1,6 +1,11 @@
 namespace nom.tam.fits.compression
 {
     using System;
+#if !NETSTANDARD2_0
+    using System.Runtime.CompilerServices;
+    using System.Runtime.InteropServices;
+    using System.Runtime.Intrinsics;
+#endif
 
     /// <summary>How a floating-point image was quantized onto integers before being
     /// compressed, as declared by the <c>ZQUANTIZ</c> keyword.</summary>
@@ -112,25 +117,35 @@ namespace nom.tam.fits.compression
             }
             int next = (int)(RandomValues[seedIndex] * 500);
 
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < count; )
             {
-                int v = src[i];
-                if (hasBlank && v == blank)
+                // As far as the table goes, no pixel has to ask whether its end is reached.
+                int stop = i + Math.Min(count - i, RandomCount - next);
+#if !NETSTANDARD2_0
+                int pairs = UnquantizePairs(src.AsSpan(i, stop - i), RandomValues.AsSpan(next), scale, zero,
+                                            preserveZeros, hasBlank, blank, dst.AsSpan(i, stop - i));
+                i += pairs;
+                next += pairs;
+#endif
+                for (; i < stop; i++, next++)
                 {
-                    dst[i] = double.NaN;
-                }
-                else if (preserveZeros && v == ZeroValue)
-                {
-                    dst[i] = 0.0;
-                }
-                else
-                {
-                    dst[i] = (v - RandomValues[next] + 0.5) * scale + zero;
+                    int v = src[i];
+                    if (hasBlank && v == blank)
+                    {
+                        dst[i] = double.NaN;
+                    }
+                    else if (preserveZeros && v == ZeroValue)
+                    {
+                        dst[i] = 0.0;
+                    }
+                    else
+                    {
+                        dst[i] = (v - RandomValues[next] + 0.5) * scale + zero;
+                    }
                 }
 
                 // Walking off the end of the table restarts at a fresh offset rather
                 // than wrapping to zero, so a long tile does not simply repeat.
-                next++;
                 if (next == RandomCount)
                 {
                     seedIndex++;
@@ -142,5 +157,40 @@ namespace nom.tam.fits.compression
                 }
             }
         }
+
+#if !NETSTANDARD2_0
+        /// <summary>The dithered pixels two at a time, for as many whole pairs as there are; returns how many
+        /// pixels that is. Each comes out as the loop for one gives it: the same operations in the same order.</summary>
+        private static int UnquantizePairs(ReadOnlySpan<int> src, ReadOnlySpan<double> random,
+                                           double scale, double zero, bool preserveZeros,
+                                           bool hasBlank, int blank, Span<double> dst)
+        {
+            int pairs = src.Length & ~1;
+            ref byte from = ref Unsafe.As<int, byte>(ref MemoryMarshal.GetReference(src));
+            ref double offsets = ref MemoryMarshal.GetReference(random[..src.Length]);
+            ref double to = ref MemoryMarshal.GetReference(dst[..src.Length]);
+            var half = Vector128.Create(0.5);
+            var scales = Vector128.Create(scale);
+            var zeros = Vector128.Create(zero);
+            for (int i = 0; i < pairs; i += 2)
+            {
+                var stored = Vector128.CreateScalarUnsafe(
+                    Unsafe.ReadUnaligned<long>(ref Unsafe.Add(ref from, (nint)i * sizeof(int)))).AsInt32();
+                var pixels = (TilePixels.LowerToDouble(stored) - Vector128.LoadUnsafe(ref offsets, (nuint)i) + half) * scales + zeros;
+                if (preserveZeros)
+                {
+                    pixels = Vector128.ConditionalSelect(
+                        Vector128.WidenLower(Vector128.Equals(stored, Vector128.Create(ZeroValue))).AsDouble(), Vector128<double>.Zero, pixels);
+                }
+                if (hasBlank)
+                {
+                    pixels = Vector128.ConditionalSelect(
+                        Vector128.WidenLower(Vector128.Equals(stored, Vector128.Create(blank))).AsDouble(), Vector128.Create(double.NaN), pixels);
+                }
+                pixels.StoreUnsafe(ref to, (nuint)i);
+            }
+            return pairs;
+        }
+#endif
     }
 }

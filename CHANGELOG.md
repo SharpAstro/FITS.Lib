@@ -7,6 +7,19 @@ Releases before 5.0 predate this file; `git log` is their record.
 
 ## 7.3
 
+**A published x64 program swaps bytes without a function call.** A program that is published ahead of time and says nothing about
+its processor is made for any x64 one, and the runtime's byte shuffle is then a function call for every sixteen bytes: a plane of 32-bit samples took several
+times as long to read or to write as in a program for SSE4.2, or in a build, which is why no test or benchmark showed it. The library asks
+the processor itself now (`ByteOrder`), so both kinds of program are about as fast. A program for SSE4.2 (`IlcInstructionSet` = `x86-64-v2`)
+is spared a check of the mask in each step as well.
+
+**Tile-compressed images are decoded faster.** `RICE_1`, which `fpack` writes unless told otherwise, takes about half the time: the decoder has 64 bits of
+the tile at once where it had a byte, and counts the unary prefix by one instruction. The bytes of the gzipped kinds, the dithered
+values and the pixels on their way into the image go several at a time, and a pass over integer tiles whose result nobody used is gone: `GZIP_1` and `GZIP_2` take
+a sixth to a third less, `PLIO_1` less than half (images of 2048 x 2048, published for Arm64). Every pixel is the same to the bit; the tests hold the new
+loops to the old ones. A `NOCOMPRESS` tile with too few bytes is refused with a `FitsException` now, not an `IndexOutOfRangeException`.
+`tools/ReleasedSpeed` is what it was measured with: it times the library in a published program.
+
 **A channel of 2 GB or more is read and written whole** (#17). 7.2 found such an image and fetched its tiles, but refused to
 read its pixels into one array (`DataArray`, `ImageTiler.CompleteImage`, `ImageData.Read` on a stream that cannot seek) or to
 write one, as the copy counted its bytes in an `int`. The bytes are counted in a `long` now and copied in pieces of at most

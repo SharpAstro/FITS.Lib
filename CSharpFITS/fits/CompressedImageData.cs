@@ -2,6 +2,10 @@ namespace nom.tam.fits
 {
     using System;
     using System.Collections.Generic;
+#if !NETSTANDARD2_0
+    using System.Runtime.CompilerServices;
+    using System.Runtime.InteropServices;
+#endif
     using nom.tam.fits.compression;
     using nom.tam.image;
     using nom.tam.util;
@@ -222,6 +226,9 @@ namespace nom.tam.fits
 
         private void CopyTileOut<T>(T[] buffer, int pixels) where T : unmanaged
         {
+#if !NETSTANDARD2_0
+            CopyPixels(0, MemoryMarshal.AsBytes(buffer.AsSpan(0, pixels)));
+#else
             switch (_p.BitPix)
             {
                 case 8:
@@ -261,7 +268,39 @@ namespace nom.tam.fits
                     break;
                 }
             }
+#endif
         }
+
+#if !NETSTANDARD2_0
+        /// <summary>Copies pixels of the decoded tile to where they belong, in the image's own type.</summary>
+        /// <param name="first">The first of them, within the tile.</param>
+        /// <param name="destination">Room for all of them, as bytes.</param>
+        private void CopyPixels(int first, Span<byte> destination)
+        {
+            int count = destination.Length / (Math.Abs(_p.BitPix) / 8);
+            switch (_p.BitPix)
+            {
+                case 8:
+                    TilePixels.Narrow(_ints.AsSpan(first, count), destination);
+                    break;
+                case 16:
+                    TilePixels.Narrow(_ints.AsSpan(first, count), MemoryMarshal.Cast<byte, short>(destination));
+                    break;
+                case 32:
+                    MemoryMarshal.AsBytes(_ints.AsSpan(first, count)).CopyTo(destination);
+                    break;
+                case 64:
+                    MemoryMarshal.AsBytes(_longs.AsSpan(first, count)).CopyTo(destination);
+                    break;
+                case -32:
+                    TilePixels.Narrow(_values.AsSpan(first, count), MemoryMarshal.Cast<byte, float>(destination));
+                    break;
+                default:
+                    MemoryMarshal.AsBytes(_values.AsSpan(first, count)).CopyTo(destination);
+                    break;
+            }
+        }
+#endif
 
         /// <summary>The decompressed image. The tiles are decoded on the first call and
         /// the result kept, so this is cheap thereafter.</summary>
@@ -537,6 +576,12 @@ namespace nom.tam.fits
                 case TileCompressionType.Gzip2:
                 {
                     var raw = GzipCodec.Gunzip(tile, 0, tile.Length, pixels * tileElementSize);
+#if !NETSTANDARD2_0
+                    if (ReadShuffledValues(raw, tileBitPix, pixels))
+                    {
+                        break;
+                    }
+#endif
                     raw = GzipCodec.Unshuffle(raw, tileElementSize);
                     ReadRawValues(raw, tileBitPix, pixels);
                     break;
@@ -575,17 +620,8 @@ namespace nom.tam.fits
                 return;
             }
 
-            // Integer images: the codec produced the unsigned bit pattern, so give it
-            // the sign the image's own width implies.
-            switch (_p.BitPix)
-            {
-                case 16:
-                    for (int i = 0; i < pixels; i++) _ints[i] = (short)_ints[i];
-                    break;
-                case 8:
-                    for (int i = 0; i < pixels; i++) _ints[i] = (byte)_ints[i];
-                    break;
-            }
+            // Integer images: the codec produced the unsigned bit pattern. It gets the
+            // sign the image's own width implies where it is copied out in that width.
         }
 
         /// <summary>One table element of a tile's row: read straight from the file (just
@@ -672,6 +708,40 @@ namespace nom.tam.fits
         /// both the gzip fallback and NOCOMPRESS store them.</summary>
         private unsafe void ReadRawValues(byte[] raw, int bitpix, int pixels)
         {
+#if !NETSTANDARD2_0
+            int size = pixels * (Math.Abs(bitpix) / 8);
+            if (raw.Length < size)
+            {
+                throw new FitsException($"A tile of {pixels} pixels of BITPIX {bitpix} has {raw.Length} bytes, expected {size}");
+            }
+
+            var bytes = raw.AsSpan(0, size);
+            switch (bitpix)
+            {
+                case 8:
+                    TilePixels.Widen(bytes, _ints);
+                    break;
+                case 16:
+                    TilePixels.WidenBigEndian16(bytes, _ints);
+                    break;
+                case 32:
+                    ByteOrder.Reverse(bytes, MemoryMarshal.AsBytes(_ints.AsSpan()), sizeof(int));
+                    break;
+                case 64:
+                    ByteOrder.Reverse(bytes, MemoryMarshal.AsBytes(_longs.AsSpan()), sizeof(long));
+                    break;
+                case -32:
+                    // The integers of a float image are free here: what they are for is a quantized tile.
+                    ByteOrder.Reverse(bytes, MemoryMarshal.AsBytes(_ints.AsSpan()), sizeof(int));
+                    TilePixels.Widen(MemoryMarshal.Cast<int, float>(_ints.AsSpan(0, pixels)), _values);
+                    break;
+                case -64:
+                    ByteOrder.Reverse(bytes, MemoryMarshal.AsBytes(_values.AsSpan()), sizeof(double));
+                    break;
+                default:
+                    throw new FitsException($"Cannot read raw tile values for BITPIX {bitpix}");
+            }
+#else
             switch (bitpix)
             {
                 case 8:
@@ -726,14 +796,40 @@ namespace nom.tam.fits
                 default:
                     throw new FitsException($"Cannot read raw tile values for BITPIX {bitpix}");
             }
+#endif
         }
 
+#if !NETSTANDARD2_0
+        /// <summary>Read a <c>GZIP_2</c> tile's values without putting its bytes back in the
+        /// file's order first. False for the widths this has no way of its own for.</summary>
+        private bool ReadShuffledValues(byte[] raw, int bitpix, int pixels)
+        {
+            switch (bitpix)
+            {
+                case 16:
+                    TilePixels.WidenShuffled16(raw, _ints);
+                    return true;
+                case 32:
+                    TilePixels.Unshuffle32(raw, _ints);
+                    return true;
+                case -32:
+                    TilePixels.Unshuffle32(raw, _ints);
+                    TilePixels.Widen(MemoryMarshal.Cast<int, float>(_ints.AsSpan(0, pixels)), _values);
+                    return true;
+                default:
+                    return false;
+            }
+        }
+#endif
+
+#if NETSTANDARD2_0
         private static long ReadLong(byte[] raw, int o)
         {
             return ((long)raw[o] << 56) | ((long)raw[o + 1] << 48) | ((long)raw[o + 2] << 40)
                    | ((long)raw[o + 3] << 32) | ((long)raw[o + 4] << 24) | ((long)raw[o + 5] << 16)
                    | ((long)raw[o + 6] << 8) | raw[o + 7];
         }
+#endif
 
         /// <summary>Read a tile from an UNCOMPRESSED_DATA column, whose elements are
         /// already typed values rather than bytes.</summary>
@@ -767,6 +863,19 @@ namespace nom.tam.fits
 
         private void StoreRow(Array plane, int y, int x0, int length, int srcOffset, int nAxis)
         {
+#if !NETSTANDARD2_0
+            // A one-dimensional image has a single row and no y.
+            int width = plane.GetLength(plane.Rank - 1);
+            int pixelSize = Math.Abs(_p.BitPix) / 8;
+            long start = (long)y * width + x0;
+            if (x0 < 0 || y < 0 || length > width - x0 || start + length > plane.LongLength)
+            {
+                throw new FitsException($"A tile's row of {length} pixels at {x0}, {y} is not inside the image");
+            }
+
+            CopyPixels(srcOffset, MemoryMarshal.CreateSpan(
+                ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(plane), (nint)(start * pixelSize)), length * pixelSize));
+#else
             switch (plane)
             {
                 case byte[,] p:
@@ -812,6 +921,7 @@ namespace nom.tam.fits
                     throw new FitsException(
                         $"Cannot store decompressed pixels into a {plane.GetType().Name}");
             }
+#endif
         }
     }
 }

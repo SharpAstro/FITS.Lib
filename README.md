@@ -80,3 +80,18 @@ README FOR CSharpFITS package source code distribution
 3.Visual Studio 2005 is required to open and compile the project.
 
 Refer docs folder for help on using the API.. 	
+
+## In a program published ahead of time
+
+The library is trimmable and works with NativeAOT. A program for x64 that says nothing about its processor is made for the first ones
+of 2003. The library looks for what it needs itself, but the rest of such a program does not, so ask for SSE4.2, which every
+processor that Windows 11 supports has:
+
+```xml
+<PropertyGroup Condition="'$(IlcInstructionSet)' == '' And $(RuntimeIdentifier.EndsWith('-x64'))">
+  <IlcInstructionSet>x86-64-v2</IlcInstructionSet>
+</PropertyGroup>
+```
+
+[tools/ReleasedSpeed](https://github.com/SharpAstro/FITS.Lib/blob/master/tools/ReleasedSpeed/README.md) times the library in
+a published program, once for each kind of processor.

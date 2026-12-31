@@ -17,7 +17,6 @@ namespace nom.tam.util
     using System.Runtime.InteropServices;
 #if !NETSTANDARD2_0
     using System.Buffers;
-    using System.Buffers.Binary;
     using System.Runtime.CompilerServices;
 #endif
 
@@ -377,18 +376,7 @@ namespace nom.tam.util
         /// <summary>Turns each element of a piece from the file's big-endian order to the machine's, or back (a byte needs none).</summary>
         private static void SwapInPlace(Span<byte> piece, int elementSize)
         {
-            switch (elementSize)
-            {
-                case 2:
-                    BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<byte, short>(piece), MemoryMarshal.Cast<byte, short>(piece));
-                    break;
-                case 4:
-                    BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<byte, int>(piece), MemoryMarshal.Cast<byte, int>(piece));
-                    break;
-                case 8:
-                    BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<byte, long>(piece), MemoryMarshal.Cast<byte, long>(piece));
-                    break;
-            }
+            ByteOrder.Reverse(piece, elementSize);
         }
 #else
         /// <summary>The buffer a piece is copied through on netstandard2.0, which has no span over an array.</summary>
@@ -568,8 +556,7 @@ namespace nom.tam.util
 #else
                 Span<byte> target = MemoryMarshal.AsBytes(buf.AsSpan(offset, size));
                 _s.ReadExactly(target);
-                Span<short> asShorts = MemoryMarshal.Cast<byte, short>(target);
-                BinaryPrimitives.ReverseEndianness(asShorts, asShorts);
+                ByteOrder.Reverse(target, sizeof(short));
                 nRead = size;
 #endif
             }
@@ -596,8 +583,7 @@ namespace nom.tam.util
 #else
                 Span<byte> target = MemoryMarshal.AsBytes(buf.AsSpan(offset, size));
                 _s.ReadExactly(target);
-                Span<int> asInts = MemoryMarshal.Cast<byte, int>(target);
-                BinaryPrimitives.ReverseEndianness(asInts, asInts);
+                ByteOrder.Reverse(target, sizeof(int));
                 nRead = size;
 #endif
             }
@@ -625,8 +611,7 @@ namespace nom.tam.util
 #else
                 Span<byte> target = MemoryMarshal.AsBytes(buf.AsSpan(offset, size));
                 _s.ReadExactly(target);
-                Span<long> asLongs = MemoryMarshal.Cast<byte, long>(target);
-                BinaryPrimitives.ReverseEndianness(asLongs, asLongs);
+                ByteOrder.Reverse(target, sizeof(long));
                 nRead = size;
 #endif
             }
@@ -655,8 +640,7 @@ namespace nom.tam.util
                 // Read directly into float array memory, then reverse endianness in-place (SIMD-vectorized)
                 Span<byte> target = MemoryMarshal.AsBytes(buf.AsSpan(offset, size));
                 _s.ReadExactly(target);
-                Span<int> asInts = MemoryMarshal.Cast<byte, int>(target);
-                BinaryPrimitives.ReverseEndianness(asInts, asInts);
+                ByteOrder.Reverse(target, sizeof(int));
                 nRead = size;
 #endif
             }
@@ -685,8 +669,7 @@ namespace nom.tam.util
 #else
                 Span<byte> target = MemoryMarshal.AsBytes(buf.AsSpan(offset, size));
                 _s.ReadExactly(target);
-                Span<long> asLongs = MemoryMarshal.Cast<byte, long>(target);
-                BinaryPrimitives.ReverseEndianness(asLongs, asLongs);
+                ByteOrder.Reverse(target, sizeof(long));
                 nRead = size;
 #endif
             }
@@ -1154,9 +1137,7 @@ namespace nom.tam.util
             int byteCount = shortByteStride * size;
             if (_outBuf.Length < byteCount) _outBuf = new byte[byteCount];
             MemoryMarshal.AsBytes(buf.AsSpan(offset, size)).CopyTo(_outBuf);
-            BinaryPrimitives.ReverseEndianness(
-                MemoryMarshal.Cast<byte, short>(_outBuf.AsSpan(0, byteCount)),
-                MemoryMarshal.Cast<byte, short>(_outBuf.AsSpan(0, byteCount)));
+            ByteOrder.Reverse(_outBuf.AsSpan(0, byteCount), sizeof(short));
             _out.Write(_outBuf, 0, byteCount);
         }
 
@@ -1165,9 +1146,7 @@ namespace nom.tam.util
             int byteCount = intByteStride * size;
             if (_outBuf.Length < byteCount) _outBuf = new byte[byteCount];
             MemoryMarshal.AsBytes(buf.AsSpan(offset, size)).CopyTo(_outBuf);
-            BinaryPrimitives.ReverseEndianness(
-                MemoryMarshal.Cast<byte, int>(_outBuf.AsSpan(0, byteCount)),
-                MemoryMarshal.Cast<byte, int>(_outBuf.AsSpan(0, byteCount)));
+            ByteOrder.Reverse(_outBuf.AsSpan(0, byteCount), sizeof(int));
             _out.Write(_outBuf, 0, byteCount);
         }
 
@@ -1176,9 +1155,7 @@ namespace nom.tam.util
             int byteCount = longByteStride * size;
             if (_outBuf.Length < byteCount) _outBuf = new byte[byteCount];
             MemoryMarshal.AsBytes(buf.AsSpan(offset, size)).CopyTo(_outBuf);
-            BinaryPrimitives.ReverseEndianness(
-                MemoryMarshal.Cast<byte, long>(_outBuf.AsSpan(0, byteCount)),
-                MemoryMarshal.Cast<byte, long>(_outBuf.AsSpan(0, byteCount)));
+            ByteOrder.Reverse(_outBuf.AsSpan(0, byteCount), sizeof(long));
             _out.Write(_outBuf, 0, byteCount);
         }
 
@@ -1187,9 +1164,7 @@ namespace nom.tam.util
             int byteCount = floatByteStride * size;
             if (_outBuf.Length < byteCount) _outBuf = new byte[byteCount];
             MemoryMarshal.AsBytes(buf.AsSpan(offset, size)).CopyTo(_outBuf);
-            BinaryPrimitives.ReverseEndianness(
-                MemoryMarshal.Cast<byte, int>(_outBuf.AsSpan(0, byteCount)),
-                MemoryMarshal.Cast<byte, int>(_outBuf.AsSpan(0, byteCount)));
+            ByteOrder.Reverse(_outBuf.AsSpan(0, byteCount), sizeof(int));
             _out.Write(_outBuf, 0, byteCount);
         }
 
@@ -1198,9 +1173,7 @@ namespace nom.tam.util
             int byteCount = doubleByteStride * size;
             if (_outBuf.Length < byteCount) _outBuf = new byte[byteCount];
             MemoryMarshal.AsBytes(buf.AsSpan(offset, size)).CopyTo(_outBuf);
-            BinaryPrimitives.ReverseEndianness(
-                MemoryMarshal.Cast<byte, long>(_outBuf.AsSpan(0, byteCount)),
-                MemoryMarshal.Cast<byte, long>(_outBuf.AsSpan(0, byteCount)));
+            ByteOrder.Reverse(_outBuf.AsSpan(0, byteCount), sizeof(long));
             _out.Write(_outBuf, 0, byteCount);
         }
 #endif
